@@ -649,6 +649,75 @@ abstract class StoreTestBase
       ),
     )
 
+  protected def unlockProposal(
+      lockOwner: PartyId,
+      amount: BigDecimal,
+      vestingStartTime: Instant,
+      proposers: NonEmptyList[PartyId],
+      expiresAt: Instant,
+      dso: PartyId = dsoParty,
+      contractId: String = nextCid(),
+      fullSpec: governancelockCodegen.FullLockSpecification = fullLockSpecification(
+        new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+      ).fullLockSpecificationValue,
+  ): Contract[
+    governancelockCodegen.unlock.UnlockProposal.ContractId,
+    governancelockCodegen.unlock.UnlockProposal,
+  ] =
+    contract(
+      identifier = governancelockCodegen.unlock.UnlockProposal.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId = new governancelockCodegen.unlock.UnlockProposal.ContractId(contractId),
+      payload = new governancelockCodegen.unlock.UnlockProposal(
+        new governancelockCodegen.unlock.UnlockProposalSpecification(
+          dso.toProtoPrimitive,
+          lockOwner.toProtoPrimitive,
+          fullSpec,
+          amount.bigDecimal,
+          vestingStartTime,
+        ),
+        proposers.toList.map(_.toProtoPrimitive).asJava,
+        Map.empty.asJava,
+        Instant.EPOCH,
+        expiresAt,
+        Optional.empty(),
+      ),
+    )
+
+  protected def withdrawVestedFundsProposal(
+      lockOwner: PartyId,
+      vestedUntilTime: Instant,
+      proposers: NonEmptyList[PartyId],
+      expiresAt: Instant,
+      dso: PartyId = dsoParty,
+      contractId: String = nextCid(),
+      vestingSpec: governancelockCodegen.VestingLockSpecification = vestingLockSpecification(
+        new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+        time(2).toInstant,
+      ).vestingLockSpecificationValue,
+  ): Contract[
+    governancelockCodegen.withdraw.WithdrawVestedFundsProposal.ContractId,
+    governancelockCodegen.withdraw.WithdrawVestedFundsProposal,
+  ] =
+    contract(
+      identifier =
+        governancelockCodegen.withdraw.WithdrawVestedFundsProposal.TEMPLATE_ID_WITH_PACKAGE_ID,
+      contractId =
+        new governancelockCodegen.withdraw.WithdrawVestedFundsProposal.ContractId(contractId),
+      payload = new governancelockCodegen.withdraw.WithdrawVestedFundsProposal(
+        new governancelockCodegen.withdraw.WithdrawVestedFundsSpecification(
+          dso.toProtoPrimitive,
+          lockOwner.toProtoPrimitive,
+          vestingSpec,
+          vestedUntilTime,
+        ),
+        proposers.toList.map(_.toProtoPrimitive).asJava,
+        Map.empty.asJava,
+        Instant.EPOCH,
+        expiresAt,
+        Optional.empty(),
+      ),
+    )
+
   protected def appRewardCoupon(
       round: Int,
       provider: PartyId,

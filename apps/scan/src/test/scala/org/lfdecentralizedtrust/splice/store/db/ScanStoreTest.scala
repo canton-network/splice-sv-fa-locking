@@ -1,7 +1,9 @@
 package org.lfdecentralizedtrust.splice.store.db
 
 import org.lfdecentralizedtrust.splice.scan.store.ScanKeyValueStore
+import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.{DamlRecord, Unit as damlUnit}
+import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
 import com.digitalasset.canton.crypto.Fingerprint
@@ -285,21 +287,46 @@ abstract class ScanStoreTest
 
     testGovernanceLockIngestion(user1, dsoParty, userParty(2), () => mkStore())
 
-    "ingest GovernanceLockTransfers of the DSO and skip those of other parties" in {
-      val wanted = governanceLockTransfer(userParty(1), userParty(2), time(2).toInstant)
-      val unwanted =
-        governanceLockTransfer(userParty(1), userParty(2), time(2).toInstant, dso = userParty(3))
+    def testDsoScopedIngestion[C, TCid <: ContractId[T], T](
+        companion: C,
+        makeContract: PartyId => Contract[TCid, T],
+    )(implicit companionClass: MultiDomainAcsStore.ContractCompanion[C, TCid, T]) = {
+      val wanted = makeContract(dsoParty)
+      val unwanted = makeContract(user1)
       for {
         store <- mkStore()
         _ <- MonadUtil.sequentialTraverse(Seq(wanted, unwanted))(
           dummyDomain.create(_)(store.multiDomainAcsStore)
         )
-        result <- store.multiDomainAcsStore.listContracts(
-          splice.governancelock.transfer.GovernanceLockTransfer.COMPANION
-        )
-      } yield {
-        result.map(_.contractId) shouldBe Seq(wanted.contractId)
-      }
+        result <- store.multiDomainAcsStore.listContracts(companion)
+      } yield result.map(_.contractId) shouldBe Seq(wanted.contractId)
+    }
+
+    "ingest GovernanceLockTransfers of the DSO and skip those of other parties" in {
+      testDsoScopedIngestion(
+        splice.governancelock.transfer.GovernanceLockTransfer.COMPANION,
+        dso => governanceLockTransfer(user1, userParty(2), time(2).toInstant, dso = dso),
+      )
+    }
+
+    "ingest UnlockProposals of the DSO and skip those of other parties" in {
+      testDsoScopedIngestion(
+        splice.governancelock.unlock.UnlockProposal.COMPANION,
+        dso => {
+          val instant = time(2).toInstant
+          unlockProposal(user1, 1, instant, NonEmptyList.one(user1), instant, dso = dso)
+        },
+      )
+    }
+
+    "ingest WithdrawVestedFundsProposals of the DSO and skip those of other parties" in {
+      testDsoScopedIngestion(
+        splice.governancelock.withdraw.WithdrawVestedFundsProposal.COMPANION,
+        dso => {
+          val instant = time(2).toInstant
+          withdrawVestedFundsProposal(user1, instant, NonEmptyList.one(user1), instant, dso = dso)
+        },
+      )
     }
 
     "listGovernanceLocksByKey" should {
