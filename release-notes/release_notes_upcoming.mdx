@@ -62,6 +62,9 @@
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
     - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
+    - SVs now run `ExecuteFeaturedAppUnderlockInstructionTrigger`, which
+      applies each `FeaturedAppUnderlockInstruction` to the featured app
+      right of its provider, suspending or unsuspending the right.
 
     - Support changing the `governanceLockManagementConfig` fields in `DsoRules` config vote requests.
 
