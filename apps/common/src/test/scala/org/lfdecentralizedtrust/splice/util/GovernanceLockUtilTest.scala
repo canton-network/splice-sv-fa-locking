@@ -2,6 +2,8 @@ package org.lfdecentralizedtrust.splice.util
 
 import cats.data.NonEmptyList
 import com.digitalasset.canton.BaseTest
+import com.digitalasset.canton.topology.PartyId
+import io.circe.syntax.*
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.LockedAmulet
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
@@ -371,6 +373,317 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
                 expectedProvider ++
                 expectedCustomControllers).distinct
           }
+        }
+      }
+    }
+  }
+
+  "Memo.parseTarget" should {
+    import glu.Memo.*
+
+    val dsoParty = PartyId.tryFromProtoPrimitive(dso)
+    val senderParty = PartyId.tryFromProtoPrimitive(owner)
+
+    def memo(fields: Seq[(String, String)]): String =
+      glu.memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
+
+    def parse(fields: Seq[(String, String)]): Either[String, Option[gl.GovernanceLockKey]] =
+      parseTarget(dsoParty, senderParty, memo(fields))
+
+    def json(cs: Seq[Seq[String]]): String = cs.asJson.noSpaces
+
+    def without(fields: Seq[(String, String)], key: String): Seq[(String, String)] =
+      fields.filterNot(_._1 == key)
+
+    def updated(fields: Seq[(String, String)], key: String, value: String): Seq[(String, String)] =
+      without(fields, key) :+ (key -> value)
+
+    def key(lockOwner: String, specification: gl.GovernanceLockSpecification) =
+      new gl.GovernanceLockKey(dso, lockOwner, specification)
+
+    // Controllers are given unsorted and with duplicates to test that they are normalized
+    def fullLockFields(
+        kind: glu.LockKind,
+        subject: String,
+        unlockControllers: Option[Seq[Seq[String]]],
+        substitutionControllers: Option[Seq[Seq[String]]],
+        vestingControllers: Option[Seq[Seq[String]]],
+    ): Seq[(String, String)] =
+      Seq(lockKindKey -> kind.kind, lockSubjectKey -> subject) ++
+        unlockControllers.map(cs => (unlockControllersKey, json(cs))) ++
+        substitutionControllers.map(cs => (substitutionControllersKey, json(cs))) ++
+        vestingControllers.map(cs => (vestingControllersKey, json(cs)))
+
+    def vestingLockFields(
+        kind: glu.LockKind,
+        subject: String,
+        vestingControllers: Option[Seq[Seq[String]]],
+    ): Seq[(String, String)] =
+      Seq(
+        lockStatusKey -> glu.LockStatus.Vesting.status,
+        lockKindKey -> kind.kind,
+        lockSubjectKey -> subject,
+        vestingDurationKey -> "1000000",
+        vestingEndTimeKey -> "0",
+      ) ++ vestingControllers.map(cs => (vestingControllersKey, json(cs)))
+
+    "parse a create-lock request" in {
+      parse(Seq(requestKey -> createLockRequest)) shouldBe Right(None)
+    }
+
+    "parse an unlock request" in {
+      Seq((None, None, None), customControllers).foreach {
+        case (unlockControllers, substitutionControllers, vestingControllers) =>
+          parse(
+            Seq(requestKey -> unlockRequest) ++ fullLockFields(
+              glu.LockKind.FeaturedApp,
+              provider,
+              unlockControllers,
+              substitutionControllers,
+              vestingControllers,
+            )
+          ) shouldBe Right(
+            Some(
+              key(
+                owner,
+                spec(
+                  featuredApp,
+                  false,
+                  unlockControllers,
+                  substitutionControllers,
+                  vestingControllers,
+                ),
+              )
+            )
+          )
+      }
+    }
+
+    "parse a transfer request" in {
+      Seq((None, None, None), customControllers).foreach {
+        case (unlockControllers, substitutionControllers, vestingControllers) =>
+          withClue("default lock status") {
+            parse(
+              Seq(requestKey -> transferRequest) ++ fullLockFields(
+                glu.LockKind.SuperValidator,
+                "sv1",
+                unlockControllers,
+                substitutionControllers,
+                vestingControllers,
+              )
+            ) shouldBe Right(
+              Some(
+                key(
+                  owner,
+                  spec(
+                    superValidator,
+                    false,
+                    unlockControllers,
+                    substitutionControllers,
+                    vestingControllers,
+                  ),
+                )
+              )
+            )
+          }
+          withClue("locked lock status with target lock owner") {
+            parse(
+              Seq(
+                requestKey -> transferRequest,
+                lockStatusKey -> glu.LockStatus.Locked.status,
+                targetLockOwnerKey -> targetOwner,
+              ) ++ fullLockFields(
+                glu.LockKind.FeaturedApp,
+                provider,
+                unlockControllers,
+                substitutionControllers,
+                vestingControllers,
+              )
+            ) shouldBe Right(
+              Some(
+                key(
+                  targetOwner,
+                  spec(
+                    featuredApp,
+                    false,
+                    unlockControllers,
+                    substitutionControllers,
+                    vestingControllers,
+                  ),
+                )
+              )
+            )
+          }
+          withClue("vesting lock status") {
+            parse(
+              Seq(requestKey -> transferRequest) ++
+                vestingLockFields(glu.LockKind.ProvisionalFeaturedApp, provider, vestingControllers)
+            ) shouldBe Right(
+              Some(
+                key(
+                  owner,
+                  spec(
+                    provisionalFeaturedApp,
+                    true,
+                    unlockControllers,
+                    substitutionControllers,
+                    vestingControllers,
+                  ),
+                )
+              )
+            )
+          }
+      }
+    }
+
+    "parse a withdraw request" in {
+      Seq(None, customControllers._3).foreach { vestingControllers =>
+        parse(
+          Seq(requestKey -> withdrawRequest, targetLockOwnerKey -> targetOwner) ++
+            vestingLockFields(glu.LockKind.SuperValidator, "sv1", vestingControllers)
+        ) shouldBe Right(
+          Some(key(targetOwner, spec(superValidator, true, None, None, vestingControllers)))
+        )
+      }
+    }
+
+    "parse a substitute request" in {
+      Seq((None, None, None), customControllers).foreach {
+        case (unlockControllers, substitutionControllers, vestingControllers) =>
+          withClue("full lock") {
+            parse(
+              Seq(requestKey -> substituteRequest, targetLockOwnerKey -> targetOwner) ++
+                fullLockFields(
+                  glu.LockKind.ProvisionalFeaturedApp,
+                  provider,
+                  unlockControllers,
+                  substitutionControllers,
+                  vestingControllers,
+                )
+            ) shouldBe Right(
+              Some(
+                key(
+                  targetOwner,
+                  spec(
+                    provisionalFeaturedApp,
+                    false,
+                    unlockControllers,
+                    substitutionControllers,
+                    vestingControllers,
+                  ),
+                )
+              )
+            )
+          }
+          withClue("vesting lock") {
+            parse(
+              Seq(requestKey -> substituteRequest, targetLockOwnerKey -> targetOwner) ++
+                vestingLockFields(glu.LockKind.FeaturedApp, provider, vestingControllers)
+            ) shouldBe Right(
+              Some(
+                key(
+                  targetOwner,
+                  spec(
+                    featuredApp,
+                    true,
+                    unlockControllers,
+                    substitutionControllers,
+                    vestingControllers,
+                  ),
+                )
+              )
+            )
+          }
+      }
+    }
+
+    "fail on invalid memos" in {
+      val validFull =
+        Seq(requestKey -> transferRequest) ++ fullLockFields(
+          glu.LockKind.FeaturedApp,
+          provider,
+          None,
+          None,
+          None,
+        )
+      val validVesting =
+        Seq(requestKey -> transferRequest) ++ vestingLockFields(
+          glu.LockKind.FeaturedApp,
+          provider,
+          None,
+        )
+
+      Seq(
+        (
+          "field without value",
+          memo(validFull) + "&foo",
+          "Expected `key=value`, got: foo",
+        ),
+        (
+          "field with multiple values",
+          memo(validFull) + "&a=b=c",
+          "Expected `key=value`, got: a=b=c",
+        ),
+        (
+          "missing request",
+          memo(without(validFull, requestKey)),
+          s"Missing required memo key: '$requestKey'",
+        ),
+        (
+          "unknown request",
+          memo(updated(validFull, requestKey, "foo")),
+          "Unknown request type: 'foo'",
+        ),
+        (
+          "missing lock subject",
+          memo(without(validFull, lockSubjectKey)),
+          s"Missing required memo key: '$lockSubjectKey'",
+        ),
+        (
+          "missing lock kind",
+          memo(without(validFull, lockKindKey)),
+          s"Missing required memo key: '$lockKindKey'",
+        ),
+        (
+          "unknown lock kind",
+          memo(updated(validFull, lockKindKey, "foo")),
+          "Unknown lock kind: 'foo'",
+        ),
+        (
+          "unknown lock status",
+          memo(updated(validFull, lockStatusKey, "foo")),
+          "Unknown lock status: 'foo'",
+        ),
+        (
+          "missing vesting duration",
+          memo(without(validVesting, vestingDurationKey)),
+          s"Missing required memo key: '$vestingDurationKey'",
+        ),
+        (
+          "non-numeric vesting duration",
+          memo(updated(validVesting, vestingDurationKey, "foo")),
+          s"Failed to parse memo key '$vestingDurationKey' as Long: 'foo'",
+        ),
+        (
+          "missing target lock owner",
+          memo(Seq(requestKey -> substituteRequest) ++ without(validFull, requestKey)),
+          s"Missing required memo key: '$targetLockOwnerKey'",
+        ),
+        (
+          "invalid controllers",
+          memo(updated(validFull, unlockControllersKey, "unlock-controllers")),
+          s"Error in memo key '$unlockControllersKey': ParsingFailure: expected json value got 'unlock...' (line 1, column 1)",
+        ),
+      ).foreach { case (description, memoString, expectedError) =>
+        withClue(description) {
+          parseTarget(dsoParty, senderParty, memoString) shouldBe Left(expectedError)
+        }
+      }
+
+      withClue("invalid controllers") {
+        parse(updated(validFull, unlockControllersKey, "foo")) match {
+          case Left(error) => error should startWith(s"Error in memo key '$unlockControllersKey': ")
+          case Right(result) => fail(s"Expected failure, got: $result")
         }
       }
     }
