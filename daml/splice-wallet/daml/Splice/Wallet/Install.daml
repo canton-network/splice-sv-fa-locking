@@ -621,12 +621,14 @@ template WalletAppInstall
         activityWeight : Optional Decimal
         appKind : Optional FeaturedAppKind
         opsParties : Optional [Party]
+        providerIsObserver : Optional Bool
       controller validatorParty
       do result <- exercise amuletRulesCid $ AmuletRules_DevNet_FeatureApp with
            provider = endUserParty
            activityWeight
            appKind
            opsParties
+           providerIsObserver
          return WalletAppInstall_FeaturedAppRights_SelfGrantResult with
            featuredAppRight = result.featuredAppRightCid
 
