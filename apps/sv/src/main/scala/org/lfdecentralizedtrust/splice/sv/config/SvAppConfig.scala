@@ -484,7 +484,7 @@ case class SvAppBackendConfig(
     featuredAppUnderlockStatusUpdateInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(1),
     mergeFeaturedAppRightsInterval: NonNegativeFiniteDuration =
-      NonNegativeFiniteDuration.ofHours(1),
+      NonNegativeFiniteDuration.ofMinutes(1),
     parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
     enableOnboardingParticipantPromotionDelay: Boolean = true,
