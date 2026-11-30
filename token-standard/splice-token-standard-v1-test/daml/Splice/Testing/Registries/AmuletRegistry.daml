@@ -16,6 +16,7 @@ module Splice.Testing.Registries.AmuletRegistry
   , tapFaucet
   , featureApp
   , featureApp'
+  , featureApp''
   , createTransferPreapproval
   , beneficiariesToMetadata
 
@@ -195,26 +196,22 @@ createTransferPreapproval registry receiver provider expiresAt = do
 
 -- | Mark a particular registry provider part as featured.
 featureApp : AmuletRegistry -> Party -> Script (ContractId FeaturedAppRight)
-featureApp registry provider = do
-  (amuletRulesCid, _) <- getAmuletRules registry
-  result <- submit (actAs provider <> readAs registry.dso) $ exerciseCmd amuletRulesCid AmuletRules_DevNet_FeatureApp with
-    provider
-    activityWeight = None
-    appKind = None
-    opsParties = None
-    providerIsObserver = Some False
-  return result.featuredAppRightCid
+featureApp registry provider = featureApp'' registry provider None (Some False)
 
 -- | Mark a particular registry provider part as featured.
 featureApp' : AmuletRegistry -> Party -> Decimal -> Script (ContractId FeaturedAppRight)
-featureApp' registry provider weight = do
+featureApp' registry provider weight = featureApp'' registry provider (Some weight) (Some False)
+
+-- | Mark a particular registry provider part as featured.
+featureApp'' : AmuletRegistry -> Party -> Optional Decimal -> Optional Bool -> Script (ContractId FeaturedAppRight)
+featureApp'' registry provider activityWeight providerIsObserver = do
   (amuletRulesCid, _) <- getAmuletRules registry
   result <- submit (actAs provider <> readAs registry.dso) $ exerciseCmd amuletRulesCid AmuletRules_DevNet_FeatureApp with
     provider
-    activityWeight = Some weight
+    activityWeight
     appKind = None
     opsParties = None
-    providerIsObserver = Some False
+    providerIsObserver
   return result.featuredAppRightCid
 
 -- | Encode a list of beneficiaries as metadata to pass in via token standard choices.
