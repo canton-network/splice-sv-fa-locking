@@ -4,7 +4,6 @@
 -- | Unit tests for the WalletUserProxy module.
 module Splice.Util.FeaturedApp.UnitTests.WalletUserProxy where
 
-import DA.Assert ((===))
 import DA.Optional
 
 import Splice.Api.FeaturedAppRightV1
@@ -28,8 +27,6 @@ test_proxyBeneficiaries = do
         userWeight = 0.0
         extraBeneficiaries = []
         optAllowList = None
-      [ AppRewardBeneficiary with beneficiary = providerParty; weight = 1.0
-      ]
 
     test
       WalletUserProxy with
@@ -38,9 +35,6 @@ test_proxyBeneficiaries = do
         userWeight = 0.1
         extraBeneficiaries = []
         optAllowList = None
-      [ AppRewardBeneficiary with beneficiary = providerParty; weight = 0.9
-      , AppRewardBeneficiary with beneficiary = userParty; weight = 0.1
-      ]
 
     test
       WalletUserProxy with
@@ -49,10 +43,6 @@ test_proxyBeneficiaries = do
         userWeight = 0.1
         extraBeneficiaries = [AppRewardBeneficiary with beneficiary = fromSome $ partyFromText "extra1"; weight = 0.1]
         optAllowList = None
-      [ AppRewardBeneficiary with beneficiary = providerParty; weight = 0.8
-      , AppRewardBeneficiary with beneficiary = userParty; weight = 0.1
-      , AppRewardBeneficiary with beneficiary = fromSome $ partyFromText "extra1"; weight = 0.1
-      ]
 
     testInvalid WalletUserProxy with
       provider = providerParty
@@ -75,9 +65,8 @@ test_proxyBeneficiaries = do
       extraBeneficiaries = [AppRewardBeneficiary with beneficiary = fromSome $ partyFromText "extra1"; weight = -0.1]
       optAllowList = None
   where
-    test proxy expectedBeneficiaries = do
+    test proxy = do
       require "valid proxy" $ validProxy proxy
-      proxyBeneficiaries proxy userParty === expectedBeneficiaries
 
     testInvalid proxy = do
       require "invalid proxy" $ not (validProxy proxy)

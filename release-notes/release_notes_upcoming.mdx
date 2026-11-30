@@ -60,6 +60,15 @@
       Read the lock information from the `cip-127/memo:` memo in the reason
       (`splice.lfdecentralizedtrust.org/reason`) instead.
 
+  - Daml
+
+      - **Breaking** `splice-util-featured-app-proxies` and `splice-util-batched-markers` are deprecated.
+        Their version 2.0.0 keeps the templates and choice signatures of version 1.x, but its choices
+        no longer create featured app activity markers. The featured app right arguments of these choices
+        are not used anymore, so any contract ID can be passed in.
+        Apps that still need these packages after traffic-based app rewards are activated can deploy version 2.0.0.
+        Use `splice-util-token-standard-wallet` for batch operations instead.
+
 
 ## Upcoming for next minor release (template):
 
@@ -108,6 +117,13 @@
 
       - `splice-wallet` now depends on `splice-util-batched-markers` and `splice-util-token-standard-wallet`.
         The versions of these packages that validators vet now follow the voted `splice-wallet` version.
+
+      - **Breaking** `splice-util-featured-app-proxies` and `splice-util-batched-markers` are deprecated.
+        Their version 2.0.0 keeps the templates and choice signatures of version 1.x, but its choices
+        no longer create featured app activity markers. The featured app right arguments of these choices
+        are not used anymore, so any contract ID can be passed in.
+        Apps that still need these packages after traffic-based app rewards are activated can deploy version 2.0.0.
+        Use `splice-util-token-standard-wallet` for batch operations instead.
 
       - All Canton Coin transactions now emit token standard V2 transaction-history events, i.e.,
         `EventLog_HoldingsChange` events reported by the DSO party. Clients can rely on these events
