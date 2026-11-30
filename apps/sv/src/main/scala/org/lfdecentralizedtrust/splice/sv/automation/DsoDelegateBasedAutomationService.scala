@@ -276,9 +276,9 @@ class DsoDelegateBasedAutomationService(
       )
     )
     registerTrigger(
-      new MergeDuplicateFeaturedAppRightsTrigger(
+      new MergeFeaturedAppRightsTrigger(
         triggerContext,
-        config.mergeDuplicateFeaturedAppRightsInterval,
+        config.mergeFeaturedAppRightsInterval,
         svTaskContext,
       )
     )
@@ -330,7 +330,7 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[ExpireGovernanceLockSubstitutionTrigger],
     aTrigger[ProvisionalFeaturedAppLockConversionTrigger],
     aTrigger[FeaturedAppPermanentUnderlockTrigger],
-    aTrigger[MergeDuplicateFeaturedAppRightsTrigger],
+    aTrigger[MergeFeaturedAppRightsTrigger],
     aTrigger[ExecuteFeaturedAppConfigUpdateInstructionTrigger],
     aTrigger[ExpireFeaturedAppConfigUpdateInstructionTrigger],
     aTrigger[ExecuteRevokeFeaturedAppRightInstructionTrigger],

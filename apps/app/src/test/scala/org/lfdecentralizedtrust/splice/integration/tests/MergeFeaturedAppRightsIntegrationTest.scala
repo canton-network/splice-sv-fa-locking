@@ -10,12 +10,12 @@ import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
 }
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTest
-import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.MergeDuplicateFeaturedAppRightsTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.MergeFeaturedAppRightsTrigger
 import org.lfdecentralizedtrust.splice.util.WalletTestUtil
 import org.slf4j.event.Level
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32
-class MergeDuplicateFeaturedAppRightsIntegrationTest
+class MergeFeaturedAppRightsIntegrationTest
     extends IntegrationTest
     with WalletTestUtil
     with FeaturedAppUnderlockTestUtil {
@@ -25,11 +25,11 @@ class MergeDuplicateFeaturedAppRightsIntegrationTest
       .simpleTopology1Sv(this.getClass.getSimpleName)
       .addConfigTransform((_, config) =>
         updateAutomationConfig(ConfigurableApp.Sv)(
-          _.withPausedTrigger[MergeDuplicateFeaturedAppRightsTrigger]
+          _.withPausedTrigger[MergeFeaturedAppRightsTrigger]
         )(config)
       )
 
-  "MergeDuplicateFeaturedAppRightsTrigger merges each provider's featured app rights into one" in {
+  "MergeFeaturedAppRightsTrigger merges each provider's featured app rights into one" in {
     implicit env =>
       val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       val bob = onboardWalletUser(bobWalletClient, bobValidatorBackend)
@@ -44,7 +44,7 @@ class MergeDuplicateFeaturedAppRightsIntegrationTest
         loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
           eventually() {
             sv1Backend.dsoDelegateBasedAutomation
-              .trigger[MergeDuplicateFeaturedAppRightsTrigger]
+              .trigger[MergeFeaturedAppRightsTrigger]
               .runOnce()
               .futureValue
             featuredAppRightsFor(alice) should have size 1

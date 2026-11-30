@@ -20,12 +20,12 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRig
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.util.AssignedContract
-import MergeDuplicateFeaturedAppRightsTrigger.*
+import MergeFeaturedAppRightsTrigger.*
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
 
-class MergeDuplicateFeaturedAppRightsTrigger(
+class MergeFeaturedAppRightsTrigger(
     baseContext: TriggerContext,
     mergeInterval: NonNegativeFiniteDuration,
     override protected val svTaskContext: SvTaskBasedTrigger.Context,
@@ -85,7 +85,7 @@ class MergeDuplicateFeaturedAppRightsTrigger(
     store.multiDomainAcsStore.containsArchived(task.rights.map(_.contractId))
 }
 
-object MergeDuplicateFeaturedAppRightsTrigger {
+object MergeFeaturedAppRightsTrigger {
   private val maxRightsPerMerge = PageLimit.tryCreate(100)
 
   final case class Task(
