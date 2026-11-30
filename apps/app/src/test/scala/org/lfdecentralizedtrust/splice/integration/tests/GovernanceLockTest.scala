@@ -943,6 +943,8 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
               )
               .map { lock =>
                 val (cid, view) = transferCidToView(lock.id.contractId)
+                ops.transferValues.receiver(view) shouldBe
+                  GovernanceLockUtil.lockManagerParty.toProtoPrimitive
                 (cid, view, lock)
               }
           }
