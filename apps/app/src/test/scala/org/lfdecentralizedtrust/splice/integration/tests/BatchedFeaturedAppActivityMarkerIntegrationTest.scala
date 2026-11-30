@@ -53,6 +53,13 @@ class BatchedFeaturedAppActivityMarkerIntegrationTest
         (_, c) => ConfigTransforms.withNoSvOperationsSwitchOverTimes(c),
       )
 
+  // Version 2.0.0 and later of `splice-util-batched-markers` no longer create markers,
+  // so we use the last version that does. Validators vet it, see `PackageVetting`.
+  private val markerCreatingBatchedMarkersPackageId =
+    com.digitalasset.daml.lf.data.Ref.PackageId.assertFromString(
+      DarResources.utilBatchedMarkers_1_0_5.packageId
+    )
+
   def createBatchedMarkers(
       validator: ValidatorAppBackendReference,
       provider: PartyId,
@@ -63,6 +70,7 @@ class BatchedFeaturedAppActivityMarkerIntegrationTest
     validator.participantClientWithAdminToken.ledger_api_extensions.commands
       .submitJava(
         actAs = Seq(provider),
+        packageIdSelectionPreference = Seq(markerCreatingBatchedMarkersPackageId),
         commands = proxyCid
           .exerciseBatchedMarkersProxy_CreateMarkers(
             featuredAppRightCid.toInterface(featuredapprightv1.FeaturedAppRight.INTERFACE),
@@ -94,6 +102,7 @@ class BatchedFeaturedAppActivityMarkerIntegrationTest
     validator.participantClientWithAdminToken.ledger_api_extensions.commands
       .submitJava(
         actAs = Seq(provider),
+        packageIdSelectionPreference = Seq(markerCreatingBatchedMarkersPackageId),
         commands = proxyCid
           .exerciseBatchedMarkersProxy_CreateMarkersV2(
             featuredAppRightCid.toInterface(featuredapprightv2.FeaturedAppRight.INTERFACE),
@@ -159,7 +168,7 @@ class BatchedFeaturedAppActivityMarkerIntegrationTest
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
     val bob = onboardWalletUser(bobWalletClient, bobValidatorBackend)
     val splitwell = onboardWalletUser(splitwellWalletClient, splitwellValidatorBackend)
-    // The `BatchedMarkersProxy` fetches the featured app right, which needs the provider to be an observer.
+    // Version 1.0.5 of the `BatchedMarkersProxy` fetches the featured app right, which needs the provider to be an observer.
     // Featured app rights are only hidden from the provider when activity markers are not used.
     val aliceFeaturedAppRightCid =
       aliceWalletClient.selfGrantFeaturedAppRight(providerIsObserver = Some(true))
