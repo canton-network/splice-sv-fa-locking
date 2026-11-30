@@ -2,7 +2,8 @@ package org.lfdecentralizedtrust.splice.integration.tests
 
 import cats.data.NonEmptyList
 import cats.syntax.foldable.*
-import com.daml.ledger.javaapi.data.Unit as DamlUnit
+import com.daml.ledger.javaapi.data.{Template, Unit as DamlUnit}
+import com.daml.ledger.javaapi.data.codegen.{Contract, ContractId, ContractCompanion}
 import com.digitalasset.canton.topology.PartyId
 import io.circe.syntax.*
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
@@ -13,9 +14,17 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
 import org.lfdecentralizedtrust.splice.console.LedgerApiExtensions.RichPartyId
-import org.lfdecentralizedtrust.splice.console.ParticipantClientReference
+import org.lfdecentralizedtrust.splice.console.{
+  ParticipantClientReference,
+  ValidatorAppBackendReference,
+  WalletAppClientReference,
+}
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
-import org.lfdecentralizedtrust.splice.util.{ChoiceContextWithDisclosures, GovernanceLockUtil}
+import org.lfdecentralizedtrust.splice.util.{
+  ChoiceContextWithDisclosures,
+  GovernanceLockUtil,
+  WalletTestUtil,
+}
 import org.lfdecentralizedtrust.tokenstandard.transferinstruction
 
 import java.time.{Duration, Instant}
@@ -25,7 +34,7 @@ import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
-trait GovernanceLockTest extends TokenStandardTest {
+trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
   private val lockCipPrefix = "cip-127"
   private val lockMemoPrefix = s"$lockCipPrefix/memo:"
 
@@ -748,5 +757,447 @@ trait GovernanceLockTest extends TokenStandardTest {
         env: SpliceTestConsoleEnvironment
     ): ChoiceContextWithDisclosures =
       sv1ScanBackend.getTransferInstructionWithdrawContextV2(cid)
+  }
+
+  object customControllers {
+    case class Party(richPartyId: RichPartyId, participant: ParticipantClientReference) {
+      final val partyId: PartyId = richPartyId.partyId
+    }
+    case class Parties(alice: Party, bob: Party, charlie: Party, sv1: Party) {
+      final val all = List(alice, bob, charlie, sv1)
+    }
+
+    // The shape of a function that creates a proposal,
+    // returning its contract id and transfer instruction view
+    type Propose[CId, View] = (
+        Parties,
+        ParticipantClientReference,
+        NonEmptyList[RichPartyId],
+        LockControllers,
+    ) => Option[(CId, View)]
+
+    case class TestProposalArgs[CId <: ContractId[?], View](
+        // The validator backend on which charlie is onboarded
+        charlieValidatorBackend: SpliceTestConsoleEnvironment => ValidatorAppBackendReference =
+          implicit env => splitwellValidatorBackend,
+        // The custom controllers to use when testing the proposal
+        makeControllers: Parties => List[List[Party]],
+        // How to set the custom controllers in the `LockControllers`
+        makeLockControllers: List[List[PartyId]] => LockControllers,
+        // Create the lock; return its owner and its contract id
+        setupLock: (Parties, LockControllers) => (Party, gl.GovernanceLock.ContractId),
+        // The set of parties who propose the proposal when testing acceptance
+        makeAcceptProposers: Parties => NonEmptyList[Party],
+        // The set of parties who accept the proposal when testing acceptance
+        // When empty, it's expected that the proposal is executed immediately
+        makeAcceptors: Parties => List[Party],
+        // The set of parties who propose the proposal when testing rejection
+        makeRejectProposers: Parties => NonEmptyList[Party],
+        // The set of parties who reject the proposal when testing rejection
+        makeRejectors: Parties => NonEmptyList[Party],
+        // The set of parties who propose the proposal when testing withdrawal
+        makeWithdrawProposers: Parties => NonEmptyList[Party],
+        // Create the proposal; return its contract id and transfer instruction view
+        propose: Propose[CId, View],
+        // The amount expected to be reported on the proposal's transfer instruction view
+        expectedAmount: BigDecimal,
+        // The receiver expected to be reported on the proposal's transfer instruction view
+        expectedReceiver: Parties => PartyId,
+        // The set of parties that are expected to own locks after the proposal is accepted
+        makeUpdatedLockOwners: Parties => List[Party],
+        // A function to check the updated set of locks after the proposal is accepted
+        checkUpdatedLocks: (Parties, Seq[(CId, View, gl.GovernanceLock.Contract)]) => Unit,
+    )
+
+    private def makeParty(
+        walletAppClient: WalletAppClientReference,
+        validator: ValidatorAppBackendReference,
+        onboardWallet: Boolean = true,
+    ): Party =
+      Party(
+        RichPartyId.local(
+          if (onboardWallet) onboardWalletUser(walletAppClient, validator)
+          else validator.onboardUser(walletAppClient.config.ledgerApiUser)
+        ),
+        validator.participantClientWithAdminToken,
+      )
+
+    private def makeParties(
+        charlieValidatorBackend: SpliceTestConsoleEnvironment => ValidatorAppBackendReference
+    )(implicit env: SpliceTestConsoleEnvironment): Parties =
+      Parties(
+        alice = makeParty(aliceWalletClient, aliceValidatorBackend),
+        bob = makeParty(bobWalletClient, bobValidatorBackend),
+        charlie = makeParty(charlieWalletClient, charlieValidatorBackend(env), false),
+        sv1 = makeParty(sv1WalletClient, sv1ValidatorBackend),
+      )
+
+    private def setupProposal[
+        ICId <: ContractId[?],
+        IView,
+        TCId <: ContractId[T],
+        TC <: Contract[TCId, T],
+        T <: Template,
+    ](
+        ops: TokenStandardOps[ICId, IView],
+        proposalCompanion: ContractCompanion[TC, TCId, T],
+    )(
+        parties: Parties,
+        controllers: LockControllers,
+        makeProposers: Parties => NonEmptyList[Party],
+        makeActors: Parties => List[Party],
+        propose: Propose[ICId, IView],
+        expectedAmount: BigDecimal,
+        expectedReceiver: Parties => PartyId,
+    ): (Option[(ICId, IView)], NonEmptyList[Party], List[Party]) = {
+      val proposers = ops match {
+        // TSv1 can only have one proposer
+        case `tsv1Operations` => NonEmptyList.one(makeProposers(parties).head)
+        case `tsv2Operations` => makeProposers(parties).sortBy(_.partyId.toProtoPrimitive)
+      }
+      val firstProposer = proposers.head
+
+      // all proposers must be hosted on the same validator
+      proposers.map(_.participant.name).toList.toSet.size shouldBe 1
+
+      val proposersSet = proposers.toList.map(_.partyId).toSet
+      val nonProposers = parties.all.filterNot(p => proposersSet.contains(p.partyId))
+
+      // the proposers initiate the proposal
+      val proposalTuple = propose(
+        parties,
+        firstProposer.participant,
+        proposers.map(_.richPartyId),
+        controllers,
+      )
+
+      if (makeActors(parties).nonEmpty) {
+        val (proposalCid, proposalView) = proposalTuple.value
+
+        // Prove that proposalCid is the correct proposal type
+        val _ = firstProposer.participant.ledger_api_extensions.acs
+          .filterJava(proposalCompanion)(
+            firstProposer.partyId,
+            predicate = _.id.contractId == proposalCid.contractId,
+          )
+          .loneElement
+
+        ops.transferValues.sender(proposalView) shouldBe firstProposer.partyId.toProtoPrimitive
+        ops.transferValues.receiver(proposalView) shouldBe
+          expectedReceiver(parties).toProtoPrimitive
+        ops.transferValues.amount(proposalView) shouldBe expectedAmount
+        ops.transferValues.pendingActions(proposalView) shouldBe
+          Map(
+            tiaAccept -> nonProposers.map(_.partyId.toProtoPrimitive).toSet,
+            tiaReject -> nonProposers.map(_.partyId.toProtoPrimitive).toSet,
+            tiaWithdraw -> proposers.toList.map(_.partyId.toProtoPrimitive).toSet,
+          )
+      }
+
+      (proposalTuple, proposers, nonProposers)
+    }
+
+    /** Test acceptance of a proposal, including checks against the governance locks that exist
+      * after the proposal is executed.
+      */
+    def testProposalAcceptance[
+        ICId <: ContractId[?],
+        IView,
+        TCId <: ContractId[T],
+        TC <: Contract[TCId, T],
+        T <: Template,
+    ](
+        ops: TokenStandardOps[ICId, IView],
+        proposalCompanion: ContractCompanion[TC, TCId, T],
+    )(
+        args: TestProposalArgs[ICId, IView],
+        optParties: Option[Parties] = None,
+    )(implicit env: SpliceTestConsoleEnvironment): Seq[gl.GovernanceLock.Contract] = {
+      import args.*
+
+      val parties = optParties.getOrElse(makeParties(charlieValidatorBackend))
+      val controllers = makeLockControllers(makeControllers(parties).map(_.map(_.partyId)))
+      val (lockOwner, origLockCid) = setupLock(parties, controllers)
+
+      val (optProposalBeforeAccept, acceptProposers, acceptNonProposers) =
+        setupProposal(ops, proposalCompanion)(
+          parties,
+          controllers,
+          makeAcceptProposers,
+          makeAcceptors,
+          propose,
+          expectedAmount,
+          expectedReceiver,
+        )
+
+      optProposalBeforeAccept.foreach { case (cid, _) =>
+        clue("Scan serves an accept choice context for the proposal") {
+          ops.getAcceptContext(cid).disclosedContracts should not be empty
+        }
+      }
+
+      def expectUpdatedLocks(): Seq[gl.GovernanceLock.Contract] = {
+        val locks = makeUpdatedLockOwners(parties)
+          .flatMap { lockHolder =>
+            val transferCidToView: Map[String, (ICId, IView)] =
+              ops
+                .listTransfers(lockHolder.participant, lockHolder.partyId)
+                .map { case (cid, view) => (cid.contractId, (cid, view)) }
+                .toMap
+
+            lockHolder.participant.ledger_api_extensions.acs
+              .filterJava(gl.GovernanceLock.COMPANION)(
+                lockHolder.partyId,
+                predicate = l => transferCidToView.contains(l.id.contractId),
+              )
+              .map { lock =>
+                val (cid, view) = transferCidToView(lock.id.contractId)
+                (cid, view, lock)
+              }
+          }
+          .distinctBy(_._1.contractId)
+
+        checkUpdatedLocks(parties, locks)
+        locks.map(_._3)
+      }
+
+      val acceptors = makeAcceptors(parties)
+
+      if (acceptors.isEmpty) expectUpdatedLocks()
+      else {
+        val (_, _, locks) = acceptors.zipWithIndex.foldLeft(
+          (
+            optProposalBeforeAccept.value,
+            Set.empty[PartyId],
+            Seq.empty[gl.GovernanceLock.Contract],
+          )
+        ) { case (((accProposalCid, accProposalView), accAcceptors, accLocks), (acceptor, idx)) =>
+          // In TSv1 only the receiver of the `TransferInstruction` is authorized to accept the
+          // transfer, so we can only use `ops` in that case, otherwise we use `tsv2Operations`
+          if (acceptor.partyId.toProtoPrimitive == ops.transferValues.receiver(accProposalView))
+            ops.acceptTransfer(acceptor.participant, acceptor.richPartyId, accProposalCid)
+          else
+            tsv2Operations.acceptTransfer(
+              acceptor.participant,
+              acceptor.richPartyId,
+              tsv2Operations.makeCId(accProposalCid.contractId),
+            )
+
+          if (idx == acceptors.length - 1) {
+            // the final acceptance triggers execution of the proposal
+            ((accProposalCid, accProposalView), accAcceptors, expectUpdatedLocks())
+          } else {
+            // the proposal remains pending after acceptance
+            val updAcceptors = accAcceptors + acceptor.partyId
+            val stillPendingProposal @ (stillPendingProposalCid, stillPendingProposalView) = ops
+              .listTransfers(acceptProposers.head.participant, acceptProposers.head.partyId)
+              .filter { case (_, view) =>
+                ops.transferValues.originalInstructionCid(view) ==
+                  optProposalBeforeAccept.map(_._1)
+              }
+              .loneElement
+            // prove that the proposal is the correct type
+            val _ =
+              acceptProposers.head.participant.ledger_api_extensions.acs
+                .filterJava(proposalCompanion)(
+                  acceptProposers.head.partyId,
+                  predicate = _.id.contractId == stillPendingProposalCid.contractId,
+                )
+                .loneElement
+
+            ops.transferValues.sender(stillPendingProposalView) shouldBe
+              acceptProposers.head.partyId.toProtoPrimitive
+            ops.transferValues.receiver(stillPendingProposalView) shouldBe
+              expectedReceiver(parties).toProtoPrimitive
+            ops.transferValues.amount(stillPendingProposalView) shouldBe expectedAmount
+            ops.transferValues.pendingActions(stillPendingProposalView) shouldBe
+              Map(
+                tiaAccept -> acceptNonProposers
+                  .filterNot(p => updAcceptors.contains(p.partyId))
+                  .map(_.partyId.toProtoPrimitive)
+                  .toSet,
+                tiaReject -> acceptNonProposers.map(_.partyId.toProtoPrimitive).toSet,
+                tiaWithdraw -> acceptProposers.toList.map(_.partyId.toProtoPrimitive).toSet,
+              )
+
+            (stillPendingProposal, updAcceptors, accLocks)
+          }
+        }
+
+        locks
+      }
+    }
+
+    /** Test all workflows of a proposal -- rejection, withdrawal, and acceptance. */
+    def testProposal[
+        ICId <: ContractId[?],
+        IView,
+        TCId <: ContractId[T],
+        TC <: Contract[TCId, T],
+        T <: Template,
+    ](
+        ops: TokenStandardOps[ICId, IView],
+        proposalCompanion: ContractCompanion[TC, TCId, T],
+    )(
+        args: TestProposalArgs[ICId, IView]
+    )(implicit env: SpliceTestConsoleEnvironment): Seq[gl.GovernanceLock.Contract] = {
+      import args.*
+
+      // Lock setup
+      // -----------------------
+
+      val parties = makeParties(charlieValidatorBackend)
+      val controllers = makeLockControllers(makeControllers(parties).map(_.map(_.partyId)))
+      val (lockOwner, origLockCid) = setupLock(parties, controllers)
+
+      val setupProposal = customControllers.setupProposal(ops, proposalCompanion)(
+        parties,
+        controllers,
+        _,
+        _,
+        propose,
+        expectedAmount,
+        expectedReceiver,
+      )
+
+      // Proposal rejection
+      // ------------------
+
+      val (optProposalBeforeReject, rejectProposers, rejectNonProposers) =
+        setupProposal(makeRejectProposers, makeRejectors(_).toList)
+      val proposalBeforeReject @ (proposalBeforeRejectCid, _) = optProposalBeforeReject.value
+
+      clue("Scan serves a reject choice context for the proposal") {
+        ops.getRejectContext(proposalBeforeRejectCid).disclosedContracts should not be empty
+      }
+
+      val rejectors = makeRejectors(parties)
+      rejectors.zipWithIndex.foldLeft((proposalBeforeReject, Set.empty[PartyId])) {
+        case (((accProposalCid, accProposalView), accRejectors), (rejector, idx)) =>
+          // In TSv1 only the receiver of the `TransferInstruction` is authorized to reject the
+          // transfer, so we can only use `ops` in that case, otherwise we use `tsv2Operations`
+          if (rejector.partyId.toProtoPrimitive == ops.transferValues.receiver(accProposalView))
+            ops.rejectTransfer(rejector.participant, rejector.richPartyId, accProposalCid)
+          else
+            tsv2Operations.rejectTransfer(
+              rejector.participant,
+              rejector.richPartyId,
+              tsv2Operations.makeCId(accProposalCid.contractId),
+            )
+
+          if (idx == rejectors.length - 1) {
+            // the final rejection archives the proposal and leaves the lock unchanged
+            val lockAfterReject @ (lockAfterRejectCid, _) =
+              ops.listTransfers(lockOwner.participant, lockOwner.partyId).loneElement
+            lockAfterRejectCid.contractId shouldBe origLockCid.contractId
+
+            (lockAfterReject, accRejectors)
+          } else {
+            // the proposal remains pending after rejection
+            val updRejectors = accRejectors + rejector.partyId
+            val stillPendingProposal @ (stillPendingProposalCid, stillPendingProposalView) = ops
+              .listTransfers(rejectProposers.head.participant, rejectProposers.head.partyId)
+              .filter { case (_, view) =>
+                ops.transferValues.originalInstructionCid(view) == Some(proposalBeforeRejectCid)
+              }
+              .loneElement
+            // prove that the proposal is the correct type
+            val _ =
+              rejectProposers.head.participant.ledger_api_extensions.acs
+                .filterJava(proposalCompanion)(
+                  rejectProposers.head.partyId,
+                  predicate = _.id.contractId == stillPendingProposalCid.contractId,
+                )
+                .loneElement
+
+            ops.transferValues.sender(stillPendingProposalView) shouldBe
+              rejectProposers.head.partyId.toProtoPrimitive
+            ops.transferValues.receiver(stillPendingProposalView) shouldBe
+              expectedReceiver(parties).toProtoPrimitive
+            ops.transferValues.amount(stillPendingProposalView) shouldBe expectedAmount
+            ops.transferValues.pendingActions(stillPendingProposalView) shouldBe
+              Map(
+                tiaAccept -> rejectNonProposers.map(_.partyId.toProtoPrimitive).toSet,
+                tiaReject -> rejectNonProposers
+                  .filterNot(p => updRejectors.contains(p.partyId))
+                  .map(_.partyId.toProtoPrimitive)
+                  .toSet,
+                tiaWithdraw -> rejectProposers.toList.map(_.partyId.toProtoPrimitive).toSet,
+              )
+
+            (stillPendingProposal, updRejectors)
+          }
+      }
+
+      // Proposal withdrawal
+      // -------------------
+
+      val (optProposalBeforeWithdrawCid, withdrawProposers, withdrawNonProposers) =
+        setupProposal(makeWithdrawProposers, makeWithdrawProposers(_).toList)
+      val proposalBeforeWithdrawCid = optProposalBeforeWithdrawCid.value._1
+
+      clue("Scan serves a withdraw choice context for the proposal") {
+        ops.getWithdrawContext(proposalBeforeWithdrawCid).disclosedContracts should not be empty
+      }
+
+      withdrawProposers.zipWithIndex.foldLeft((proposalBeforeWithdrawCid, Set.empty[PartyId])) {
+        case ((accProposalCid, accWithdrawers), (proposer, idx)) =>
+          ops.withdrawTransfer(proposer.participant, proposer.richPartyId, accProposalCid)
+
+          if (idx == withdrawProposers.length - 1) {
+            // the final withdrawal archives the proposal and leaves to lock unchanged
+            val (lockAfterWithdrawCid, _) =
+              ops.listTransfers(lockOwner.participant, lockOwner.partyId).loneElement
+            lockAfterWithdrawCid.contractId shouldBe origLockCid.contractId
+
+            (lockAfterWithdrawCid, accWithdrawers)
+          } else {
+            // the proposal remains pending after withdrawal
+            val updWithdrawers = accWithdrawers + proposer.partyId
+            val (stillPendingProposalCid, stillPendingProposalView) = ops
+              .listTransfers(proposer.participant, proposer.partyId)
+              .filter { case (_, view) =>
+                ops.transferValues.originalInstructionCid(view) == Some(proposalBeforeWithdrawCid)
+              }
+              .loneElement
+            // prove that the proposal is the correct type
+            val _ =
+              proposer.participant.ledger_api_extensions.acs
+                .filterJava(proposalCompanion)(
+                  proposer.partyId,
+                  predicate = _.id.contractId == stillPendingProposalCid.contractId,
+                )
+                .loneElement
+
+            ops.transferValues.sender(stillPendingProposalView) shouldBe
+              withdrawProposers.head.partyId.toProtoPrimitive
+            ops.transferValues.receiver(stillPendingProposalView) shouldBe
+              expectedReceiver(parties).toProtoPrimitive
+            ops.transferValues.amount(stillPendingProposalView) shouldBe expectedAmount
+            ops.transferValues.pendingActions(stillPendingProposalView) shouldBe
+              Map(
+                tiaAccept ->
+                  (accWithdrawers + proposer.partyId ++ withdrawNonProposers.map(_.partyId))
+                    .map(_.toProtoPrimitive)
+                    .toSet,
+                tiaReject -> withdrawNonProposers.map(_.partyId.toProtoPrimitive).toSet,
+                tiaWithdraw -> withdrawProposers
+                  .filterNot(p => updWithdrawers.contains(p.partyId))
+                  .map(_.partyId.toProtoPrimitive)
+                  .toSet,
+              )
+
+            (stillPendingProposalCid, updWithdrawers)
+          }
+      }
+
+      // Proposal acceptance
+      // -------------------
+
+      testProposalAcceptance(ops, proposalCompanion)(
+        args.copy(setupLock = (_, _) => (lockOwner, origLockCid)),
+        Some(parties),
+      )
+    }
   }
 }
