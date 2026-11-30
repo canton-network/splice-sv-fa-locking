@@ -11,14 +11,15 @@ import org.lfdecentralizedtrust.splice.config.ConfigTransforms.{
 import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.IntegrationTest
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.MergeFeaturedAppRightsTrigger
-import org.lfdecentralizedtrust.splice.util.WalletTestUtil
+import org.lfdecentralizedtrust.splice.util.{TriggerTestUtil, WalletTestUtil}
 import org.slf4j.event.Level
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32
 class MergeFeaturedAppRightsIntegrationTest
     extends IntegrationTest
     with WalletTestUtil
-    with FeaturedAppUnderlockTestUtil {
+    with FeaturedAppUnderlockTestUtil
+    with TriggerTestUtil {
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -42,11 +43,9 @@ class MergeFeaturedAppRightsIntegrationTest
 
       clue("the merge trigger leaves alice and bob with one featured app right each") {
         loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
-          eventually() {
-            sv1Backend.dsoDelegateBasedAutomation
-              .trigger[MergeFeaturedAppRightsTrigger]
-              .runOnce()
-              .futureValue
+          runTasksUntil(
+            sv1Backend.dsoDelegateBasedAutomation.trigger[MergeFeaturedAppRightsTrigger]
+          ) {
             featuredAppRightsFor(alice) should have size 1
             featuredAppRightsFor(bob) should have size 1
           },
