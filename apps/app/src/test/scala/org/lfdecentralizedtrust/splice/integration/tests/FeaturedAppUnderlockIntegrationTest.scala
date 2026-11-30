@@ -19,7 +19,8 @@ class FeaturedAppUnderlockIntegrationTest
     extends IntegrationTest
     with WalletTestUtil
     with GovernanceLockTest
-    with FeaturedAppUnderlockTestUtil {
+    with FeaturedAppUnderlockTestUtil
+    with TriggerTestUtil {
 
   // The smallest amount a lock can have, so a single lock is enough to meet the threshold
   private val basicLockThreshold = minimumLockAmount
@@ -137,7 +138,7 @@ class FeaturedAppUnderlockIntegrationTest
     )
 
     clue("the trigger archives the right once its grace period has passed") {
-      eventually()(trigger.runOnce().futureValue shouldBe true)
+      runUntilTaskSucceeds(trigger)
       eventually()(featuredAppRightsFor(provider) shouldBe empty)
     }
   }

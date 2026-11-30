@@ -18,13 +18,19 @@ import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
   ExecuteRevokeFeaturedAppRightInstructionTrigger,
   ExpireRevokeFeaturedAppRightInstructionTrigger,
 }
-import org.lfdecentralizedtrust.splice.util.{SpliceUtil, TimeTestUtil, WalletTestUtil}
+import org.lfdecentralizedtrust.splice.util.{
+  SpliceUtil,
+  TimeTestUtil,
+  TriggerTestUtil,
+  WalletTestUtil,
+}
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32
 class RevokeFeaturedAppRightInstructionTimeBasedIntegrationTest
     extends IntegrationTest
     with WalletTestUtil
-    with TimeTestUtil {
+    with TimeTestUtil
+    with TriggerTestUtil {
 
   override def environmentDefinition: SpliceEnvironmentDefinition =
     EnvironmentDefinition
@@ -44,10 +50,10 @@ class RevokeFeaturedAppRightInstructionTimeBasedIntegrationTest
 
       actAndCheck(
         "the execute trigger runs",
-        sv1Backend.dsoDelegateBasedAutomation
-          .trigger[ExecuteRevokeFeaturedAppRightInstructionTrigger]
-          .runOnce()
-          .futureValue,
+        runUntilTaskSucceeds(
+          sv1Backend.dsoDelegateBasedAutomation
+            .trigger[ExecuteRevokeFeaturedAppRightInstructionTrigger]
+        ),
       )(
         "the featured app right and the instruction are archived",
         _ => {
@@ -72,10 +78,10 @@ class RevokeFeaturedAppRightInstructionTimeBasedIntegrationTest
       actAndCheck(
         "the expire trigger runs and warns about the expiry",
         loggerFactory.assertLogs(
-          sv1Backend.dsoDelegateBasedAutomation
-            .trigger[ExpireRevokeFeaturedAppRightInstructionTrigger]
-            .runOnce()
-            .futureValue,
+          runUntilTaskSucceeds(
+            sv1Backend.dsoDelegateBasedAutomation
+              .trigger[ExpireRevokeFeaturedAppRightInstructionTrigger]
+          ),
           _.warningMessage should include("Expired RevokeFeaturedAppRightInstruction"),
         ),
       )(

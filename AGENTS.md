@@ -36,7 +36,7 @@ Ask before substantial refactoring to adopt a stricter rule, or leave a specific
   * Suites named `*FrontendIntegrationTest` drive the frontends through Selenium and also need `./start-frontends.sh`.
 * Do not run bare `sbt test`; use `testOnly` and leave the full suite to CI.
 * CI runs `sbt checkErrors` after tests, which fails on WARN/ERROR lines in the logs under `log/` that don't match `project/ignore-patterns/`. The logs are not rotated, so stale errors from earlier runs also show up; clear `log/` before a run you want to check. The main logs are `log/canton_network_test.clog` (test run and Splice apps) and `log/canton.clog` / `log/canton-simtime.clog` (Canton).
-* `sbt formatFix` applies scalafmt, scalafix, npm fixes and copyright headers (`make format` additionally formats cluster code). `sbt lint` runs the static checks; note that its `scalafixAll` step can rewrite files.
+* `sbt formatFix` applies scalafmt, scalafix, npm fixes and copyright headers (`make format` additionally formats cluster code). `sbt lint` runs the static checks.
 * If dependency resolution fails with a 404 for a Canton snapshot artifact (e.g. `com.daml:bindings-java:<version>-snapshot...`), the pinned snapshot has likely expired; rebase onto the latest `main` and reload direnv.
 
 ## Writing Integration Tests
@@ -45,6 +45,7 @@ Ask before substantial refactoring to adopt a stricter rule, or leave a specific
 * All test cases of a suite extending `IntegrationTest` share one environment (`IntegrationTestWithIsolatedEnvironment` creates one per test case). Use `perTestCaseName(...)` for party and other names to avoid collisions between test cases.
 * Wrap actions that are expected to log warnings or errors in `loggerFactory.assertLogs` (or a related `SuppressingLogger` method); otherwise `checkErrors` fails in CI.
 * Simulated-time tests mix in `TimeTestUtil` and move the clock with `advanceTime` and related helpers.
+* Run paused task-based triggers with the `TriggerTestUtil` helpers, which check the task's outcome: `runUntilTaskSucceeds` if the test relies on the task being done, `runTasksUntil(trigger)(check)` if the check concerns one of several ready tasks, `runExpectingNoTask` if no task should be ready. `runOnePollingIteration()` also counts a task skipped as stale as done. Do not call these helpers within another `eventually`.
 * Integration tests are expensive: cover variants and edge cases in Daml Script tests, test one representative path here, and add related test cases to an existing suite to share its environment.
 
 ## DB Migrations

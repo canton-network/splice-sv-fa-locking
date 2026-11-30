@@ -285,7 +285,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -311,7 +311,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -354,7 +354,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[
@@ -368,7 +368,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[
@@ -421,7 +421,7 @@ trait SvDsoStore
       domain: SynchronizerId,
       batchSize: Limit,
       numBatches: Limit,
-      ignoredParties: Set[PartyId],
+      unavailablePartiesStore: Option[UnavailablePartiesStore],
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.RoundBatch[
@@ -464,18 +464,17 @@ trait SvDsoStore
         roundMap.get(batch.roundNumber).map(closedRound => (closedRound, batch.batch)).toList
       }
     for {
-      ignoredExpiredRewardsPartyIds <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
       appRewardGroups <- listAppRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       validatorRewardGroups <- listValidatorRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       validatorFaucetGroups <-
         if (enableExpireValidatorFaucet)
@@ -483,7 +482,7 @@ trait SvDsoStore
             domain,
             batchSize = batchSize,
             numBatches = numBatches,
-            ignoredExpiredRewardsPartyIds,
+            unavailablePartiesStore,
           )
         else Future.successful(Seq.empty)
       validatorLivenessActivityRecordGroups <-
@@ -491,13 +490,13 @@ trait SvDsoStore
           domain,
           batchSize = batchSize,
           numBatches = numBatches,
-          ignoredExpiredRewardsPartyIds,
+          unavailablePartiesStore,
         )
       svRewardCouponGroups <- listSvRewardCouponsGroupedByRound(
         domain,
         batchSize = batchSize,
         numBatches = numBatches,
-        ignoredExpiredRewardsPartyIds,
+        unavailablePartiesStore,
       )
       roundNumbers =
         (appRewardGroups ++ validatorRewardGroups ++ validatorFaucetGroups ++ validatorLivenessActivityRecordGroups ++ svRewardCouponGroups)
@@ -1783,13 +1782,8 @@ object SvDsoStore {
             Some(Timestamp.assertFromInstant(contract.payload.allocation.settlement.settleBefore)),
         )
       },
-      mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(
-        co => co.payload.allocation.admin == dso,
-        versionGuard = { case (pkgVersionSupport, now) =>
-          (tc) =>
-            pkgVersionSupport
-              .supportsAmuletAllocationV2(Seq(dsoParty), now)(tc)
-        },
+      mkFilter(splice.amuletallocationv2.AmuletAllocationV2.COMPANION)(co =>
+        co.payload.allocation.admin == dso
       ) { contract =>
         DsoAcsStoreRowData(
           contract,
