@@ -53,7 +53,7 @@ class UserWalletManager(
     storage: DbStorage,
     retryProvider: RetryProvider,
     scanConnection: BftScanConnection,
-    packageVersionSupport: PackageVersionSupport,
+    private[splice] val packageVersionSupport: PackageVersionSupport,
     override val loggerFactory: NamedLoggerFactory,
     migrationId: Long,
     participantId: ParticipantId,
