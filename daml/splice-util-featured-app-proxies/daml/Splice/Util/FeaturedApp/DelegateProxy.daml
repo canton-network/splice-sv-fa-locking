@@ -1,13 +1,20 @@
 -- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 -- SPDX-License-Identifier: Apache-2.0
 
--- | DEPRECATED: this module no longer creates featured app activity markers.
--- Use `splice-util-token-standard-wallet` for batch operations instead.
+-- | Utility template for proxying token standard choices so that featured app markers
+-- are created when using extra parties for operating an app.
 --
--- Utility template for proxying token standard choices. Up to version 1.x of this package,
--- the proxy also created featured app markers when using extra parties for operating an app.
--- From version 2.0.0 on, the proxy only exercises the proxied choice, so that existing proxy
--- contracts keep working after the switch to traffic-based app rewards.
+-- You can either use this template directly, or copy the code
+-- under a **different package name** and a **different module name**.
+--
+-- Note: use the `WalletUserProxy` if you are building a wallet app and want your users
+-- to create featured app markers for you.
+--
+-- DEPRECATED: use `splice-util-token-standard-wallet` for batch operations instead.
+--
+-- The `DelegateProxy` fetches the featured app right of the provider, so it only works while the
+-- provider is an observer of that right. The choices fail if the featured app right is
+-- not visible to the provider, i.e., if its `providerIsObserver` field is set to `Some False`.
 --
 module Splice.Util.FeaturedApp.DelegateProxy where
 
@@ -19,21 +26,21 @@ import Splice.Api.FeaturedAppRightV1
 -- | Generic argument to the proxy choices.
 data ProxyArg arg = ProxyArg with
     choiceArg : arg -- ^ The argument to the choice that the delegate is exercising.
-    featuredAppRightCid : ContractId FeaturedAppRight
-      -- ^ Not used. Any contract ID can be passed in, as no activity markers are created.
-    beneficiaries : [AppRewardBeneficiary]
-      -- ^ Not used, as no activity markers are created.
+    featuredAppRightCid : ContractId FeaturedAppRight -- ^ The featured app right contract of the provider.
+    beneficiaries : [AppRewardBeneficiary] -- ^ The beneficiaries for the activity marker.
   deriving (Show, Eq)
 
 -- | Generic result of the proxy choices.
 data ProxyResult r = ProxyResult with
     markerResult : FeaturedAppRight_CreateActivityMarkerResult
-      -- ^ Always empty, as no activity markers are created.
     choiceResult : r
 
--- | DEPRECATED: a proxy for a delegate to use token standard workflows.
--- It no longer creates featured app markers; it only checks that the acting party is the delegate
--- and exercises the proxied choice.
+-- | A proxy for a delegate to create featured app markers jointly with using token standard workflows.
+-- The delegate is given full control over the creation of the markers.
+--
+-- This is for example useful when using one or more parties for app operation purposes.
+-- Using this proxy allows the operational parties to properly attribute their activity to the featured app,
+-- which is represented by the app provider party.
 template DelegateProxy with
     provider : Party -- ^ The app provider whose featured app right should be used
     delegate : Party -- ^ The delegate interacting with the token standard workflow
@@ -114,11 +121,16 @@ exerciseProxyChoice
   : forall t ch r. HasExercise t ch r =>
   DelegateProxy -> ContractId t -> ProxyArg ch -> (ContractId t -> Update Party) -> Update (ProxyResult r)
 exerciseProxyChoice proxy cid proxyArg getExpectedDelegate = do
+  let ProxyArg{..} = proxyArg
+  appRight <- fetch featuredAppRightCid
+  require "App right matches expected provider" ((view appRight).provider == proxy.provider)
   expectedDelegate <- getExpectedDelegate cid
   require "Acting party matches delegate" (expectedDelegate == proxy.delegate)
+  -- create marker
+  markerResult <- exercise featuredAppRightCid FeaturedAppRight_CreateActivityMarker with
+    beneficiaries = proxyArg.beneficiaries
   -- exercise proxied choice
-  choiceResult <- exercise cid proxyArg.choiceArg
-  let markerResult = FeaturedAppRight_CreateActivityMarkerResult with activityMarkerCids = []
+  choiceResult <- exercise cid choiceArg
   pure ProxyResult with markerResult; choiceResult
 
 -- | Check whether a required condition is true. If it's not, abort the

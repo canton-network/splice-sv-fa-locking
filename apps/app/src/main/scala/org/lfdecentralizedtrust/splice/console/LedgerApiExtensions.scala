@@ -11,7 +11,6 @@ import com.daml.ledger.api.v2.transaction_filter.TransactionShape
 import com.daml.ledger.javaapi
 import com.daml.ledger.javaapi.data.Transaction as JavaTransaction
 import com.daml.ledger.javaapi.data.codegen.{ContractId, Exercised, Update}
-import com.digitalasset.canton.LfPackageId
 import com.digitalasset.canton.admin.api.client.commands.LedgerApiCommands
 import com.digitalasset.canton.admin.api.client.data.TemplateId
 import com.digitalasset.canton.config.NonNegativeDuration
@@ -77,7 +76,6 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
             userId: String = LedgerApiCommands.defaultUserId,
             disclosedContracts: Seq[CommandsOuterClass.DisclosedContract] = Seq.empty,
             includeCreatedEventBlob: Boolean = false,
-            packageIdSelectionPreference: Seq[LfPackageId] = Seq.empty,
         ): JavaTransaction = {
           val tx = ledgerApi.consoleEnvironment.run {
             ledgerApi.ledgerApiCommand(
@@ -99,7 +97,7 @@ trait LedgerApiExtensions extends AppendedClues with Matchers {
                   .map(DisclosedContract.fromJavaProto),
                 synchronizerId = synchronizerId,
                 userId = userId,
-                packageIdSelectionPreference = packageIdSelectionPreference,
+                packageIdSelectionPreference = Seq.empty,
                 transactionShape = TransactionShape.TRANSACTION_SHAPE_LEDGER_EFFECTS,
                 includeCreatedEventBlob = includeCreatedEventBlob,
                 optTimeout = None,

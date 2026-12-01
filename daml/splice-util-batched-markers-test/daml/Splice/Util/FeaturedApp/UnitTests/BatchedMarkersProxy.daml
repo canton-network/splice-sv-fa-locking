@@ -16,13 +16,13 @@ test = script do
 
   provider <- allocateParty "provider"
   beneficiary <- allocateParty "beneficiary"
-  featuredAppRightCid <- AmuletRegistry.featureApp registry provider
+  featuredAppRightCid <- AmuletRegistry.featureApp'' registry provider None None
 
   markerProxy <- submit provider $ createCmd BatchedMarkersProxy with
     provider
     dso = registry.dso
 
-  result <- submit provider $ exerciseCmd markerProxy $ BatchedMarkersProxy_CreateMarkers with
+  submit provider $ exerciseCmd markerProxy $ BatchedMarkersProxy_CreateMarkers with
     featuredAppRightCid = toInterfaceContractId featuredAppRightCid
     batches = [
       RewardBatch
@@ -37,11 +37,8 @@ test = script do
         }
       ]
 
-  length result.results === 0
-
-  -- any contract ID can be passed in, as no activity markers are created
-  resultV2 <- submit provider $ exerciseCmd markerProxy $ BatchedMarkersProxy_CreateMarkersV2 with
-    featuredAppRightCid = coerceContractId markerProxy
+  submit provider $ exerciseCmd markerProxy $ BatchedMarkersProxy_CreateMarkersV2 with
+    featuredAppRightCid = toInterfaceContractId featuredAppRightCid
     batches = [
       RewardBatchV2
         {
@@ -54,9 +51,11 @@ test = script do
           markerWeight = 50.0
         }
       ]
-  length resultV2.results === 0
 
-  markers <- query @FeaturedAppActivityMarker registry.dso
-  length markers === 0
+
+  markers <- queryFilter @FeaturedAppActivityMarker registry.dso (\marker -> marker.weight <= 1.0)
+  length markers === 150 -- 100 from first batch, 50 for each beneficiary and 50 from the second batch
+  markers <- queryFilter @FeaturedAppActivityMarker registry.dso (\marker -> marker.weight > 1.0)
+  length markers === 3 -- from the weighted markers created through CreateMarkersV2
 
   pure ()

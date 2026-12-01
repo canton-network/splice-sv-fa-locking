@@ -2,13 +2,12 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Daml script tests showing how to use the DelegateProxy in the context of
--- an exchange integration for deposits and withdrawals of a token standard token.
+-- an exchange integration to get featured app activity markers for
+-- deposits and withdrawals of an token standard token.
 -- See https://docs.digitalasset.com/integrate/devnet/exchange-integration/index.html more details.
 --
--- The DelegateProxy is deprecated and no longer creates featured app activity markers.
--- These tests check that the proxied choices still work, and that no markers are created.
---
 -- Note that the tests themselves do use Amulet tokens as a mock for token standard tokens.
+-- The mechanism for getting the featured app activity markers is generic.
 --
 module Splice.Util.FeaturedApp.IntegrationTests.TestFeaturedDepositsAndWithdrawals where
 
@@ -61,7 +60,10 @@ setupTest = do
 
   -- Setup a featured exchange party
   exchangeParty <- allocatePartyExact "exchangeParty"
-  featuredAppRightCid <- AmuletRegistry.featureApp registry exchangeParty
+  featuredAppRightCid <- AmuletRegistry.featureApp'' registry exchangeParty None None
+
+  -- retrieve the create-event blob for the featured app right that the treasuryParty needs to pass in
+  appRightD <- queryDisclosure' @Splice.Amulet.FeaturedAppRight exchangeParty featuredAppRightCid
 
   -- Setup treasury party for the exchange with some funds
   treasuryParty <- allocatePartyExact "treasuryParty"
@@ -85,7 +87,7 @@ setupTest = do
     treasuryParty
     treasuryHoldingCids = map fst treasuryHoldings
     proxyCid
-    proxyDisclosures = mempty
+    proxyDisclosures = appRightD
     exchangeAppRightCid = toInterfaceContractId featuredAppRightCid
 
 -- NOTE: at the time of writing only Amulet supports one-step deposits;
@@ -143,7 +145,7 @@ test_featured_two_step_deposit = do
   TextMap.lookup "splice.lfdecentralizedtrust.org/reason" aliceDepositInstrView.transfer.meta.values
     === Some "<deposit-account-id>"
 
-  -- the treasuryParty accepts the transfer via the proxy
+  -- the treasuryParty accepts the transfer via the proxy to get the featured app activity marker
   context <- RegistryApi.getTransferInstruction_AcceptContext registry aliceDepositInstrCid emptyMetadata
   submitWithDisclosures' treasuryParty (proxyDisclosures <> context.disclosures) $
     exerciseCmd proxyCid DelegateProxy_TransferInstruction_Accept with
@@ -162,8 +164,14 @@ test_featured_two_step_deposit = do
           -- NOTE: here you could share some of the rewards with your customers, e.g. by adding
           -- the customer as a beneficiary with a small weight.
 
-  -- no app activity marker has been created
-  [] <- query @Splice.Amulet.FeaturedAppActivityMarker registry.dso
+  -- the app activity marker has been created
+  let expectedActivityMarker = Splice.Amulet.FeaturedAppActivityMarker with
+        dso = registry.dso
+        provider = exchangeParty
+        beneficiary = exchangeParty
+        weight = 1.0
+  [(_, actualActivityMarker)] <- query @Splice.Amulet.FeaturedAppActivityMarker exchangeParty
+  actualActivityMarker === expectedActivityMarker
 
   -- the balances have changed as expected
   WalletClient.checkBalanceApprox alice registry.instrumentId 90.0
@@ -261,8 +269,8 @@ test_delegate_transfer_instruction_actors = do
               cid = instructionCid
               proxyArg = proxyArg $ TransferInstruction_Withdraw (ExtraArgs context.choiceContext emptyMetadata)
 
-  [] <- query @Splice.Amulet.FeaturedAppActivityMarker registry.dso
-  pure ()
+  markers <- query @Splice.Amulet.FeaturedAppActivityMarker exchangeParty
+  length markers === 3
 
 test_delegate_allocation_actors : Script ()
 test_delegate_allocation_actors = do
@@ -315,8 +323,8 @@ test_delegate_allocation_actors = do
           exchangeAppRightCid
           [AppRewardBeneficiary exchangeParty 1.0]
 
-  [] <- query @Splice.Amulet.FeaturedAppActivityMarker registry.dso
-  pure ()
+  markers <- query @Splice.Amulet.FeaturedAppActivityMarker exchangeParty
+  length markers === 2
 
 -- Tests both one-step and two-step withdrawals.
 -- No particular token support is required.
@@ -350,16 +358,22 @@ test_featured_withdrawal = script do
       cid = enrichedChoice.factoryCid
       proxyArg = ProxyArg with
         choiceArg = enrichedChoice.arg
-        -- any contract ID can be passed in, as the proxy does not use it
-        featuredAppRightCid = coerceContractId proxyCid
+        featuredAppRightCid = exchangeAppRightCid
         beneficiaries =
           [ AppRewardBeneficiary with
               beneficiary = exchangeParty
               weight = 1.0
           ]
 
-  -- no app activity marker has been created
-  [] <- query @Splice.Amulet.FeaturedAppActivityMarker registry.dso
+  -- there is a featured app activity marker with weight 1.0 for the exchangeParty
+  -- its creation is independent of whether the transfer is a 1-step or multi-step transfer
+  let expectedActivityMarker = Splice.Amulet.FeaturedAppActivityMarker with
+        dso = registry.dso
+        provider = exchangeParty
+        beneficiary = exchangeParty
+        weight = 1.0
+  [(_, actualActivityMarker)] <- query @Splice.Amulet.FeaturedAppActivityMarker exchangeParty
+  actualActivityMarker === expectedActivityMarker
 
   -- if Alice had setup a pre-approval, then the transfer would already have completed
   -- she does not, which means that the withdrawal is pending

@@ -1,17 +1,26 @@
 -- Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
 -- SPDX-License-Identifier: Apache-2.0
 
--- | DEPRECATED: this module no longer creates featured app activity markers.
--- Use `splice-util-token-standard-wallet` for batch operations instead.
+-- | Utility template for proxying token standard choices so that featured app markers
+-- are created for a wallet app provider by their users when they are using
+-- token standard workflows.
 --
--- Utility template for proxying token standard choices of wallet users. Up to version 1.x
--- of this package, the proxy also created featured app markers for the wallet app provider.
--- From version 2.0.0 on, the proxy only exercises the proxied choices, so that existing proxy
--- contracts keep working after the switch to traffic-based app rewards.
+-- You can either use this template directly, or copy the code
+-- under a **different package name** and a **different module name**.
+--
+-- Note: use the `DelegateProxy` if you are building an app that uses multiple parties
+-- for its own operations.
+--
+-- DEPRECATED: use `splice-util-token-standard-wallet` for batch operations instead.
+--
+-- The `WalletUserProxy` fetches the featured app right of the provider, so it only works while the
+-- provider is an observer of that right. The choices fail if the featured app right is
+-- not visible to the provider, i.e., if its `providerIsObserver` field is set to `Some False`.
 --
 module Splice.Util.FeaturedApp.WalletUserProxy where
 
 
+import DA.Foldable (forA_)
 import DA.Map qualified as M
 import DA.Optional (fromOptional)
 
@@ -26,14 +35,12 @@ import Splice.Api.FeaturedAppRightV1
 data ProxyArg arg = ProxyArg with
     user : Party -- ^ The wallet user that is using the wallet to exercise a choice.
     choiceArg : arg -- ^ The argument to the choice that the user is exercising.
-    featuredAppRightCid : ContractId FeaturedAppRight
-      -- ^ Not used. Any contract ID can be passed in, as no activity markers are created.
+    featuredAppRightCid : ContractId FeaturedAppRight -- ^ The featured app right contract of the provider.
   deriving (Show, Eq)
 
 -- | Generic result of the proxy choices.
 data ProxyResult r = ProxyResult with
     markerResult : FeaturedAppRight_CreateActivityMarkerResult
-      -- ^ Always empty, as no activity markers are created.
     choiceResult : r
 
 -- | A call to the token standard factory to initiate a token standard transfer.
@@ -43,16 +50,22 @@ data TransferFactoryCall = TransferFactoryCall with
     choiceArg : TransferFactory_Transfer
   deriving (Eq, Show)
 
--- | DEPRECATED: a proxy for wallet users to use token standard workflows.
--- It no longer creates featured app markers; it only checks the user and the allow list,
--- and exercises the proxied choices.
+-- | A proxy to attribute the activity of a wallet user to the wallet app provider.
 --
--- The reward weights are not used anymore. They are kept so that existing contracts stay valid.
+-- The intended usage is for the wallet app provider to
+-- 1. create a `WalletUserProxy` contract with the `provider` set to the app provider's party
+-- 2. setup their wallet frontend such that users call the proxy's choices instead of the original token standard choices.
+--
+-- Note that the weights are specified on the proxy contract, so that they are under the providers
+-- control. If they were specified on the choices, then the user could in principle change them,
+-- and grant themselves a higher reward than intended.
+--
+-- Note also that the batch transfer support can be used without having a featured app right.
 template WalletUserProxy with
     provider : Party -- ^ The app provider whose featured app right should be triggered
-    providerWeight : Decimal -- ^ Not used, as no activity markers are created.
-    userWeight : Decimal -- ^ Not used, as no activity markers are created.
-    extraBeneficiaries : [AppRewardBeneficiary] -- ^ Not used, as no activity markers are created.
+    providerWeight : Decimal -- ^ Reward weight for the provider
+    userWeight : Decimal -- ^ Reward weight for the user, set to 0.0 if the user should not receive a reward
+    extraBeneficiaries : [AppRewardBeneficiary] -- ^ Extra beneficiaries to add
     optAllowList : Optional [Party] -- ^ An optional allow list of parties that can use the proxy
   where
     ensure validProxy this
@@ -143,7 +156,8 @@ template WalletUserProxy with
           -- Some token admins may actually use different factories for different recipients,
           -- e.g., to implement preapprovals.
         optFeaturedAppRightCid : Optional (ContractId FeaturedAppRight)
-          -- ^ Not used. Any contract ID can be passed in, as no activity markers are created.
+          -- ^ The featured app right contract of the provider to use on every transfer.
+          -- Optional so the batched choice can be used without a featured app right.
       controller getFirstSender transferCalls
       do runBatch this arg
 
@@ -168,20 +182,21 @@ getFirstSender (call :: _) = call.choiceArg.transfer.sender
 runBatch : WalletUserProxy -> WalletUserProxy_BatchTransfer -> Update WalletUserProxy_BatchTransferResult
 runBatch proxy WalletUserProxy_BatchTransfer{..} = do
   let sender = getFirstSender transferCalls
+  forA_ optFeaturedAppRightCid $ validateAppRight proxy
   checkAllowList proxy.optAllowList sender
-  executeTransferCalls sender transferCalls M.empty []
+  executeTransferCalls proxy sender optFeaturedAppRightCid transferCalls M.empty []
 
 -- | Run the individual transfer calls in the batch with proper threading of input holdings.
 executeTransferCalls
-  : Party -> [TransferFactoryCall]
+  : WalletUserProxy -> Party -> Optional (ContractId FeaturedAppRight) -> [TransferFactoryCall]
   -> InstrumentHoldingMap -> [TransferInstructionResult]
   -> Update WalletUserProxy_BatchTransferResult
-executeTransferCalls _sender [] holdingMap results =
+executeTransferCalls _proxy _sender _optFeaturedAppRightCid [] holdingMap results =
   pure WalletUserProxy_BatchTransferResult with
     transferResults = reverse results
     senderChangeMap = holdingMap
 
-executeTransferCalls sender ((TransferFactoryCall with factoryCid; choiceArg) :: calls) holdingMap results = do
+executeTransferCalls proxy sender optFeaturedAppRightCid ((TransferFactoryCall with factoryCid; choiceArg) :: calls) holdingMap results = do
   -- check and execute the one transfer with adjusted input holdings
   let tf = choiceArg.transfer
   require ("Transfer sender " <> show tf.sender <> " matches expected sender " <> show sender) (tf.sender == sender)
@@ -190,9 +205,12 @@ executeTransferCalls sender ((TransferFactoryCall with factoryCid; choiceArg) ::
         transfer = tf with inputHoldingCids = actualInputHoldingCids
   result <- exercise factoryCid actualChoice
 
+  -- create the featured app marker for the provider and sender
+  forA_ optFeaturedAppRightCid $ createAppMarker proxy sender
+
   -- run the rest of the transfer factory calls
   let newHoldingMap = M.insert tf.instrumentId result.senderChangeCids holdingMap
-  executeTransferCalls sender calls newHoldingMap (result :: results)
+  executeTransferCalls proxy sender optFeaturedAppRightCid calls newHoldingMap (result :: results)
 
 
 
@@ -204,18 +222,37 @@ exerciseProxyChoice
   : forall t ch r. HasExercise t ch r =>
   WalletUserProxy -> ContractId t -> ProxyArg ch -> (ContractId t -> Update Party) -> Update (ProxyResult r)
 exerciseProxyChoice proxy cid proxyArg getExpectedUser = do
-  -- validate user
+  let ProxyArg{..} = proxyArg
+  -- validate app right and user
+  validateAppRight proxy featuredAppRightCid
   expectedUser <- getExpectedUser cid
-  require "User matches expected user" (expectedUser == proxyArg.user)
-  checkAllowList proxy.optAllowList proxyArg.user
+  require "User matches expected user" (expectedUser == user)
+  checkAllowList proxy.optAllowList user
+  markerResult <- createAppMarker proxy user featuredAppRightCid
   -- exercise proxied choice
-  choiceResult <- exercise cid proxyArg.choiceArg
-  let markerResult = FeaturedAppRight_CreateActivityMarkerResult with activityMarkerCids = []
+  choiceResult <- exercise cid choiceArg
   pure ProxyResult with markerResult; choiceResult
+
+validateAppRight : WalletUserProxy -> ContractId FeaturedAppRight -> Update ()
+validateAppRight proxy featuredAppRightCid = do
+  appRight <- fetch featuredAppRightCid
+  require "App right matches expected provider" ((view appRight).provider == proxy.provider)
 
 checkAllowList : Optional [Party] -> Party -> Update ()
 checkAllowList None _ = pure ()
 checkAllowList (Some allowList) user = require "User is in the allow list" (user `elem` allowList)
+
+createAppMarker
+  : WalletUserProxy -> Party -> ContractId FeaturedAppRight -> Update FeaturedAppRight_CreateActivityMarkerResult
+createAppMarker proxy user featuredAppRightCid = do
+  exercise featuredAppRightCid FeaturedAppRight_CreateActivityMarker with
+    beneficiaries = proxyBeneficiaries proxy user
+
+-- | Get the list of beneficiaries for the featured app marker.
+proxyBeneficiaries : WalletUserProxy -> Party -> [AppRewardBeneficiary]
+proxyBeneficiaries WalletUserProxy{..} user =
+  filter (\b -> b.weight > 0.0) [AppRewardBeneficiary provider providerWeight, AppRewardBeneficiary user userWeight]
+    ++ extraBeneficiaries
 
 validProxy : WalletUserProxy -> Bool
 validProxy WalletUserProxy{..} =

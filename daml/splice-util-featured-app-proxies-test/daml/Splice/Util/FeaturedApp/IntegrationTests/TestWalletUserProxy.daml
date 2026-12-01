@@ -2,12 +2,11 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- | Daml script tests showing how to use the `WalletUserProxy` in the context of
--- a wallet for token standard actions of the wallet users.
---
--- The `WalletUserProxy` is deprecated and no longer creates featured app activity markers.
--- These tests check that the proxied choices still work, and that no markers are created.
+-- an wallet to get featured app activity markers for token standard actions of the
+-- wallet users.
 --
 -- Note that the tests themselves do use Amulet tokens as a mock for token standard tokens.
+-- The mechanism for getting the featured app activity markers is generic.
 --
 module Splice.Util.FeaturedApp.IntegrationTests.TestWalletUserProxy where
 
@@ -23,10 +22,14 @@ import Daml.Script
 
 import DA.Action (void)
 import DA.Assert ((===))
+import DA.List (sortOn)
 import qualified DA.Map as Map
 import qualified DA.TextMap as TextMap
-import DA.Optional (isSome)
+import DA.Optional (isSome, fromOptional)
 import DA.Time
+import DA.Traversable (forA)
+
+import Prelude hiding (forA)
 
 import Splice.Amulet (AppRewardCoupon(..))
 
@@ -41,7 +44,7 @@ data WalletProviderData = WalletProviderData with
   featuredAppRightCid : ContractId FeaturedAppRight
   extraDisclosuresForProxy : Disclosures'
 
--- | Test that neither offer nor accept create activity markers
+-- | Test that both offer and accept grant activity markers
 test_two_step_featured_app_markers : Script ()
 test_two_step_featured_app_markers = do
   registry <- AmuletRegistry.initialize AmuletRegistry.defaultAmuletRegistryConfig
@@ -93,7 +96,7 @@ test_two_step_featured_app_markers = do
         featuredAppRightCid = bobProvider.featuredAppRightCid
 
   -- alice's wallet frontend also gets the WalletProviderData from the wallet provider's backend
-  -- and exercises the transfer through the proxy
+  -- and creates a transaction that creates featured app activity markers for both alice and the wallet provider
   result0 <- submitWithDisclosures' alice (aliceProvider.extraDisclosuresForProxy <> enrichedChoice.disclosures) $ exerciseCmd
     (aliceProvider.proxyCid)
     WalletUserProxy_TransferFactory_Transfer with
@@ -105,7 +108,8 @@ test_two_step_featured_app_markers = do
   let result = result0.choiceResult
   TransferInstructionResult_Pending aliceInstrCid <- pure result.output
 
-  expectNoActivityMarkers registry
+  -- check that exactly two markers exist
+  expectActivityMarkers registry aliceProvider alice
 
   -- bob queries the pending transfer through their wallet
   aliceHoldings <- WalletClient.listHoldings alice registry.instrumentId
@@ -134,9 +138,14 @@ test_two_step_featured_app_markers = do
   let result = result0.choiceResult
   TransferInstructionResult_Completed _ <- pure result.output
 
-  expectNoActivityMarkers registry
+  -- check that exactly two markers exist
+  expectActivityMarkers registry bobProvider bob
 
-  -- sanity check: no AppRewardCoupons are created
+  -- sanity check: there are exactly four activity markers
+  activityMarkers <- query @Splice.Amulet.FeaturedAppActivityMarker registry.dso
+  length activityMarkers === 4
+
+  -- sanity check: no AppRewardCoupons are created at this time, as the activity markers have not yet been converted
   [] <- query @AppRewardCoupon registry.dso
 
   -- sanity check: check balances
@@ -247,7 +256,9 @@ test_featured_batch_transfer = do
   -- execute batch transfer via wallet proxy
   executeBatchTransfer provider.provider (Some provider.featuredAppRightCid) [transfer1, transfer2]
 
-  expectNoActivityMarkers registry
+  -- check featured app markers: there should be four of them, 2 per transfer as the user is also a beneficiary
+  markers <- query @Splice.Amulet.FeaturedAppActivityMarker provider.provider
+  length markers === 4
 
   -- bob accepts the transfer
   [(bobInstrCid, _)] <- WalletClient.listTransferOffers bob registry.instrumentId
@@ -322,10 +333,12 @@ executeBatchTransfer : Party -> Optional (ContractId FeaturedAppRight) -> [WithD
 executeBatchTransfer operator optFeaturedAppRightCid transferCalls = do
   [(proxyCid, _)] <- query @WalletUserProxy operator
   proxyD <- queryDisclosure' @WalletUserProxy operator proxyCid
+  appRightD <- forA optFeaturedAppRightCid $ \cid ->
+    queryDisclosure' @Splice.Amulet.FeaturedAppRight operator (fromInterfaceContractId cid)
 
-  -- note the explicit disclosure of the wallet proxy on top of the
+  -- note the explicit disclosure of both the app right and the wallet proxy on top of the
   -- contracts required to be disclosed for the transfers
-  let allDisclosures = mconcat (map (.disclosures) transferCalls) <> proxyD
+  let allDisclosures = mconcat (map (.disclosures) transferCalls) <> proxyD <> fromOptional mempty appRightD
   let batchCalls = map (.value) transferCalls
   let sender = getFirstSender batchCalls
 
@@ -381,7 +394,7 @@ setupWalletProvider : AmuletRegistry.AmuletRegistry -> Text -> Optional [Party] 
 setupWalletProvider registry name optAllowList = do
   -- Setup a wallet provider that is featured
   walletProvider <- allocatePartyExact name
-  featuredAppRightCid <- AmuletRegistry.featureApp registry walletProvider
+  featuredAppRightCid <- AmuletRegistry.featureApp'' registry walletProvider None None
   -- Setup the wallet provider's token standard proxy
   proxyCid <- submit walletProvider $ createCmd WalletUserProxy with
     provider = walletProvider
@@ -390,7 +403,9 @@ setupWalletProvider registry name optAllowList = do
     extraBeneficiaries = []
     optAllowList
   -- query the disclosures that the wallet app needs to pass in
-  extraDisclosuresForProxy <- queryDisclosure' @WalletUserProxy walletProvider proxyCid
+  appRightD <- queryDisclosure' @Splice.Amulet.FeaturedAppRight walletProvider featuredAppRightCid
+  proxyD <- queryDisclosure' @WalletUserProxy walletProvider proxyCid
+  let extraDisclosuresForProxy = proxyD <> appRightD
   pure WalletProviderData with
     provider = walletProvider
     proxyCid
@@ -398,10 +413,22 @@ setupWalletProvider registry name optAllowList = do
     extraDisclosuresForProxy
 
 
-expectNoActivityMarkers : AmuletRegistry.AmuletRegistry -> Script ()
-expectNoActivityMarkers registry = do
-  [] <- query @Splice.Amulet.FeaturedAppActivityMarker registry.dso
-  pure ()
+expectActivityMarkers : AmuletRegistry.AmuletRegistry -> WalletProviderData -> Party -> Script ()
+expectActivityMarkers registry aliceProvider alice = do
+  activityMarkers <- sortOn (._2.weight) <$> query @Splice.Amulet.FeaturedAppActivityMarker aliceProvider.provider
+  let expectedMarkers =
+        [ Splice.Amulet.FeaturedAppActivityMarker with
+          dso = registry.dso
+          provider = aliceProvider.provider
+          beneficiary = alice
+          weight = 0.1
+        , Splice.Amulet.FeaturedAppActivityMarker with
+          dso = registry.dso
+          provider = aliceProvider.provider
+          beneficiary = aliceProvider.provider
+          weight = 0.9
+        ]
+  expectedMarkers === map (._2) activityMarkers
 
 -- | Check that a user has exactly one holding with the expected amount.
 checkExactlyOneHolding : AmuletRegistry.AmuletRegistry -> Decimal -> Party -> Script ()
