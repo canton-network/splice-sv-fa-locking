@@ -252,6 +252,10 @@ data DsoRules_MergeFeaturedAppRightsResult = DsoRules_MergeFeaturedAppRightsResu
     featuredAppRight : Optional (ContractId FeaturedAppRight)
   deriving (Show, Serializable)
 
+data DsoRules_HideFeaturedAppRightFromProviderResult = DsoRules_HideFeaturedAppRightFromProviderResult with
+    featuredAppRightCid : ContractId FeaturedAppRight
+  deriving (Show, Serializable)
+
 data DsoRules_CreateFeaturedAppConfigUpdateInstructionResult = DsoRules_CreateFeaturedAppConfigUpdateInstructionResult with
     instructionCids : [ContractId FeaturedAppConfigUpdateInstruction]
   deriving (Serializable)
@@ -1204,6 +1208,19 @@ template DsoRules with
         void $ fetchChecked (ForDso with dso) rightCid
         result <- exercise rightCid update
         return DsoRules_UpdateFeaturedAppRightResult with result
+
+    nonconsuming choice DsoRules_HideFeaturedAppRightFromProvider : DsoRules_HideFeaturedAppRightFromProviderResult
+      -- ^ Recreate a featured app right with `providerIsObserver = Some False`, so that the provider is no longer an observer of it.
+      with
+        featuredAppRightCid : ContractId FeaturedAppRight
+        sv : Party
+      controller sv
+      do
+        void $ getAndValidateSvParty this (Some sv)
+        right <- fetchAndArchive (ForDso with dso) featuredAppRightCid
+        TSU.requireMatchExpected ("providerIsObserver", fromOptional True right.providerIsObserver) True
+        featuredAppRightCid <- create right with providerIsObserver = Some False
+        pure DsoRules_HideFeaturedAppRightFromProviderResult with featuredAppRightCid
 
     nonconsuming choice DsoRules_MergeFeaturedAppRights : DsoRules_MergeFeaturedAppRightsResult
       with

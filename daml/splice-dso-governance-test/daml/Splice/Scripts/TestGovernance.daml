@@ -1502,3 +1502,44 @@ testMergeFeaturedAppRights = do
   submitMustFail'' (expectMessageContains "unique rightCids") submitOpts =<< do
     ([rightCid], _) <- createAndMergeRights' [baseRight]
     mergeCommands [rightCid, rightCid]
+
+testHideFeaturedAppRightFromProvider : Script ()
+testHideFeaturedAppRightFromProvider = do
+  (_, dso, (sv1, _, _, _)) <- initMainNet
+  [(dsoRulesCid, _)] <- query @DsoRules dso
+  provider <- allocateParty "provider"
+  nonSv <- allocateParty "nonSv"
+
+  let
+    baseRight = FeaturedAppRight with
+      dso
+      provider
+      activityWeight = Some 2.0
+      appKind = None
+      opsParties = None
+      underlockPermanentAt = None
+      providerIsObserver = None
+
+    hide featuredAppRightCid = exerciseCmd dsoRulesCid DsoRules_HideFeaturedAppRightFromProvider with
+      featuredAppRightCid; sv = sv1
+
+  -- A right that the provider observes is hidden from the provider, and its other fields are kept
+  forA_ [None, Some True] \providerIsObserver -> do
+    rightCid <- submit dso $ createCmd baseRight with providerIsObserver
+    DsoRules_HideFeaturedAppRightFromProviderResult{featuredAppRightCid} <-
+      submit (actAs sv1 <> readAs dso) $ hide rightCid
+    None <- queryContractId dso rightCid
+    Some hidden <- queryContractId dso featuredAppRightCid
+    hidden === baseRight with providerIsObserver = Some False
+    None <- queryContractId provider featuredAppRightCid
+    submit dso $ archiveCmd featuredAppRightCid
+
+  -- A right that is already hidden from the provider is rejected
+  hiddenCid <- submit dso $ createCmd baseRight with providerIsObserver = Some False
+  submitMustFail'' (expectMessageContains "providerIsObserver") (actAs sv1 <> readAs dso) $ hide hiddenCid
+
+  -- Only an SV can hide a right
+  rightCid <- submit dso $ createCmd baseRight
+  submitMustFail (actAs nonSv <> readAs dso) $
+    exerciseCmd dsoRulesCid DsoRules_HideFeaturedAppRightFromProvider with
+      featuredAppRightCid = rightCid; sv = nonSv
