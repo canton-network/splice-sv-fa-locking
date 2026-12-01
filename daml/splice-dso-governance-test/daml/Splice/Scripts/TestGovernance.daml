@@ -37,7 +37,7 @@ arcGrantFeaturedAppRight : Party -> (DsoRules_GrantFeaturedAppRight -> DsoRules_
 arcGrantFeaturedAppRight provider f =
   ARC_DsoRules with
     dsoAction = SRARC_GrantFeaturedAppRight $ f DsoRules_GrantFeaturedAppRight with
-      provider; activityWeight = None; appKind = None; opsParties = None
+      provider; activityWeight = None; appKind = None; opsParties = None; providerIsObserver = Some False
 
 grantFeaturedAppRight : AmuletApp -> Party -> Script (ContractId FeaturedAppRight, FeaturedAppRight)
 grantFeaturedAppRight app provider = do

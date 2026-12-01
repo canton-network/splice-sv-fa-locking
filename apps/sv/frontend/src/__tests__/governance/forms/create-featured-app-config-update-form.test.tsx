@@ -61,6 +61,7 @@ describe('Create Featured App Config Update Form (amend)', () => {
           activityWeight: null,
           appKind: null,
           opsParties,
+          providerIsObserver: null,
         },
       },
     },

@@ -1172,6 +1172,7 @@ template DsoRules with
         activityWeight : Optional Decimal
         appKind : Optional FeaturedAppKind
         opsParties : Optional [Party]
+        providerIsObserver : Optional Bool
       controller dso
       do
         featuredAppRight <- create FeaturedAppRight with
@@ -1181,9 +1182,7 @@ template DsoRules with
           appKind
           opsParties
           underlockPermanentAt = None
-          -- TODO: this defaults to `Some False` at the moment to identify test failures and bad
-          -- assumptions. We need to revert it to default to `None` so old versions continue to work.
-          providerIsObserver = Some False
+          providerIsObserver
         return DsoRules_GrantFeaturedAppRightResult with ..
 
     nonconsuming choice DsoRules_RevokeFeaturedAppRight : DsoRules_RevokeFeaturedAppRightResult
