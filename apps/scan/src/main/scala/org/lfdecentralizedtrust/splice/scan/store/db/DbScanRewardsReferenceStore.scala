@@ -269,12 +269,26 @@ class DbScanRewardsReferenceStore private (
       upperBoundIncl,
     )
 
+  /** Suspended rights are excluded while featured app underlock enforcement is enabled
+    * in the DsoRules active as of the given time, so that all SVs switch over in the same round.
+    */
   def lookupFeaturedAppRightsAsOf(
       asOf: CantonTimestamp
   )(implicit
       tc: TraceContext
   ): Future[Seq[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
-    tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+    for {
+      dsoRules <- lookupDsoRulesAsOf(asOf)
+      rights <- tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+    } yield {
+      val enforcementEnabled = dsoRules.exists(
+        _.config.governanceLockManagementConfig.toScala
+          .flatMap(_.featuredAppUnderlockEnforcementEnabled.toScala)
+          .exists(_.booleanValue)
+      )
+      if (enforcementEnabled) rights.filterNot(_.contract.payload.underlockPermanentAt.isPresent)
+      else rights
+    }
 
   def lookupOpenMiningRoundsAsOf(
       asOf: CantonTimestamp

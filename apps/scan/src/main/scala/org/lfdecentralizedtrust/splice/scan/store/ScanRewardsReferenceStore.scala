@@ -66,6 +66,8 @@ trait ScanRewardsReferenceStore extends AppStore {
   ): Future[Map[CantonTimestamp, ScanRewardsReferenceStore.ActiveRoundInfo]]
 
   /** Returns the providers and opsParties of the FeaturedAppRights active as of the given time.
+    * Suspended FeaturedAppRights (with `underlockPermanentAt` set) are ignored while
+    * `featuredAppUnderlockEnforcementEnabled` is set in the DsoRules active as of that time.
     *
     * If a provider has multiple FeaturedAppRights, their opsParties are combined,
     * the highest activityWeight is used, and the highest appKind is used

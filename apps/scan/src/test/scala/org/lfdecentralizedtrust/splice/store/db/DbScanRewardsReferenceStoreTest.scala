@@ -24,6 +24,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletconfig.{
   RewardVersion,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer as decentralizedsynchronizerCodegen
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.governancelockmanagement as governancelockmanagementCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.types.Round
 import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   cometbft as cometbftCodegen,
@@ -91,6 +92,41 @@ class DbScanRewardsReferenceStoreTest
 
         resultAt400 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(400))
         _ = resultAt400.map(_.contract) shouldBe Seq(far2)
+      } yield succeed
+    }
+
+    "lookupFeaturedAppRightsAsOf ignores suspended rights while underlock enforcement is enabled" in {
+      val store = mkStore()
+      val far = featuredAppRight(userParty(1))
+      val suspendedFar =
+        featuredAppRight(userParty(2), underlockPermanentAt = Some(ts(1000).toInstant))
+      val rulesEnforcementDisabled =
+        dsoRules(svs = Map.empty).copy(createdAt = ts(100).toInstant)
+      val rulesEnforcementEnabled =
+        dsoRules(svs = Map.empty, featuredAppUnderlockEnforcementEnabled = true)
+          .copy(createdAt = ts(200).toInstant)
+      for {
+        _ <- initWithAcs()(store.multiDomainAcsStore)
+        _ <- sync1.create(rulesEnforcementDisabled, recordTime = ts(100).toInstant)(
+          store.multiDomainAcsStore
+        )
+        _ <- createFeaturedAppRight(store, far, ts(100))
+        _ <- createFeaturedAppRight(store, suspendedFar, ts(100))
+        _ <- sync1.archive(rulesEnforcementDisabled, recordTime = ts(200).toInstant)(
+          store.multiDomainAcsStore
+        )
+        _ <- sync1.create(rulesEnforcementEnabled, recordTime = ts(200).toInstant)(
+          store.multiDomainAcsStore
+        )
+
+        resultAt150 <- store.lookupFeaturedAppRightsAsOf(ts(150))
+        _ = resultAt150.map(_.contract.contractId) should contain theSameElementsAs Seq(
+          far.contractId,
+          suspendedFar.contractId,
+        )
+
+        resultAt200 <- store.lookupFeaturedAppRightsAsOf(ts(200))
+        _ = resultAt200.map(_.contract.contractId) shouldBe Seq(far.contractId)
       } yield succeed
     }
 
@@ -1312,7 +1348,8 @@ class DbScanRewardsReferenceStoreTest
     )
 
   private def dsoRules(
-      svs: Map[String, dsorulesCodegen.SvInfo]
+      svs: Map[String, dsorulesCodegen.SvInfo],
+      featuredAppUnderlockEnforcementEnabled: Boolean = false,
   ) = {
     val templateId = dsorulesCodegen.DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID
     val newSynchronizerId = "new-domain-id"
@@ -1343,7 +1380,17 @@ class DbScanRewardsReferenceStoreTest
         Optional.empty(),
         Optional.empty(),
         Optional.empty(),
-        Optional.empty(),
+        Option
+          .when(featuredAppUnderlockEnforcementEnabled)(
+            new governancelockmanagementCodegen.GovernanceLockManagementConfig(
+              Optional.of(java.lang.Boolean.TRUE),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
+            )
+          )
+          .toJava,
       ),
       Collections.emptyMap(),
       true,
