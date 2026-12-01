@@ -545,6 +545,7 @@ abstract class StoreTestBase
       substitutionControllers: Option[Seq[Seq[PartyId]]] = None,
       vestingControllers: Option[Seq[Seq[PartyId]]] = None,
       lockedAmuletCid: LockedAmulet.ContractId = new LockedAmulet.ContractId(nextCid()),
+      featuredAppProviderIsObserver: Option[Boolean] = Some(false),
   ): Contract[
     governancelockCodegen.GovernanceLock.ContractId,
     governancelockCodegen.GovernanceLock,
@@ -570,7 +571,7 @@ abstract class StoreTestBase
         },
         Optional.empty(),
         Instant.now().truncatedTo(ChronoUnit.MICROS),
-        Optional.of(false),
+        featuredAppProviderIsObserver.map(Boolean.box).toJava,
       ),
     )
 
