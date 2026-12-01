@@ -113,6 +113,22 @@ trait PackageVersionSupport extends NamedLogging {
     )
   }
 
+  /** Whether `DsoRules_SyncFeaturedAppRightsProviderIsObserver` is available. */
+  def supportsSyncFeaturedAppRightsProviderIsObserver(
+      parties: Seq[PartyId],
+      now: CantonTimestamp,
+  )(implicit
+      tc: TraceContext
+  ): Future[FeatureSupport] =
+    isDarSupported(
+      parties,
+      PackageIdResolver.Package.SpliceDsoGovernance,
+      now,
+      DarResources.dsoGovernance,
+      DarResources.dsoGovernance_0_1_32,
+      ignoreRedundantCheck = false,
+    )
+
   def supportsFeaturedAppUnderlock(
       parties: Seq[PartyId],
       now: CantonTimestamp,
