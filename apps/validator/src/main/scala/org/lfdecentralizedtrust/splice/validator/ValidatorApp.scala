@@ -893,11 +893,15 @@ class ValidatorApp(
         )
       )
 
+      featuredAppRightCacheTimeToLive = config.featuredAppRightCacheTimeToLiveOverride
+        .getOrElse(ValidatorAppBackendConfig.DefaultFeaturedAppRightCacheTimeToLive)
+
       walletStatusHandler = walletManagerOpt.map(walletManager =>
         (
           new HttpStatusWalletHandler(
             walletManager,
             scanConnection,
+            featuredAppRightCacheTimeToLive,
             loggerFactory,
           ),
           walletManager,
@@ -930,6 +934,7 @@ class ValidatorApp(
         automation.store,
         scanConnection,
         config.ledgerApiUser,
+        featuredAppRightCacheTimeToLive,
         loggerFactory,
       )
 

@@ -199,6 +199,7 @@ object ConfigTransforms {
       disableOnboardingParticipantPromotionDelay(),
       setDefaultGrpcDeadlineForBuyExtraTraffic(),
       setDefaultGrpcDeadlineForTreasuryService(),
+      reduceFeaturedAppRightCacheTimeToLive(),
       updateAllAutomationConfigs(
         _.copy(rewardOperationRoundsCloseBufferDuration = NonNegativeFiniteDuration.ofMillis(100))
       ),
@@ -299,6 +300,14 @@ object ConfigTransforms {
           grpcDeadline = Some(NonNegativeFiniteDuration.ofSeconds(30))
         )
       )
+    )
+
+  // Tests wait for featured app rights to show up right after they are granted or cancelled.
+  def reduceFeaturedAppRightCacheTimeToLive(
+      ttl: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(1)
+  ): ConfigTransform =
+    ConfigTransforms.updateAllValidatorAppConfigs_(
+      _.copy(featuredAppRightCacheTimeToLiveOverride = Some(ttl))
     )
 
   def disableDevelopmentFund(): ConfigTransform =

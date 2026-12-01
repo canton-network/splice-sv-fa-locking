@@ -228,6 +228,9 @@ case class ValidatorAppBackendConfig(
     // Start automation for external parties that only have a p2p with embedded keys instead of a separate p2k mapping.
     supportEmbeddedPartySigningKeys: Boolean = true,
     allowedOrigins: Option[Seq[String]] = None,
+    // Intended only for testing. Overrides how long the validator caches whether a party has a featured app right,
+    // which it looks up in scan. Defaults to `ValidatorAppBackendConfig.DefaultFeaturedAppRightCacheTimeToLive`.
+    featuredAppRightCacheTimeToLiveOverride: Option[NonNegativeFiniteDuration] = None,
 ) extends SpliceBackendConfig {
   override val nodeTypeName: String = "validator"
 
@@ -237,6 +240,8 @@ case class ValidatorAppBackendConfig(
 
 object ValidatorAppBackendConfig {
   val DefaultSequencerRequestAmplificationPatience = NonNegativeFiniteDuration.ofSeconds(10)
+  // Long enough to avoid heavy load on scan.
+  val DefaultFeaturedAppRightCacheTimeToLive = NonNegativeFiniteDuration.ofMinutes(5)
 }
 
 case class ValidatorAppClientConfig(
