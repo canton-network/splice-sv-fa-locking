@@ -1431,6 +1431,7 @@ class DbSvDsoStore private (
     implicit tc => {
       waitUntilAcsIngested {
         for {
+          // TODO(canton-network/splice-sv-fa-locking#211): ignore custom controllers
           ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
           filterClause =
             if (ignoredParties.nonEmpty) {
@@ -1475,6 +1476,7 @@ class DbSvDsoStore private (
     implicit tc => {
       waitUntilAcsIngested {
         for {
+          // TODO(canton-network/splice-sv-fa-locking#211): ignore custom controllers
           ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
           filterClause =
             if (ignoredParties.nonEmpty) {
@@ -2267,6 +2269,7 @@ class DbSvDsoStore private (
     implicit tc =>
       waitUntilAcsIngested {
         for {
+          // TODO(canton-network/splice-sv-fa-locking#211): ignore custom controllers
           ignoredParties <- UnavailablePartiesStore.listParties(unavailablePartiesStore)
           filterClause =
             if (ignoredParties.nonEmpty)
