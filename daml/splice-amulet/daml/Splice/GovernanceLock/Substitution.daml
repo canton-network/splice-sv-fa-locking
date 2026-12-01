@@ -240,7 +240,8 @@ governanceLock_executeSubstitution Proposal.ProposalExecuteArgs{..} = do
     lockedAmulet = newLockedAmulet
     specification = setNewGovernanceLockControllers target.specification newControllers
     originalLockCid
-    requestedAt = requestedAt
+    requestedAt
+    featuredAppProviderIsObserver = Some False
   pure GovernanceLock_SubstitutionResult_Completed with
     lockCid = newLockCid
     remainingLockCid

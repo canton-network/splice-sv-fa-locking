@@ -95,7 +95,10 @@ object GovernanceLockUtil {
 
   def governanceLockInformees(lock: gl.GovernanceLock): Seq[String] =
     (lock.owner +:
-      governanceLockKindObservers(lock.specification) ++:
+      (lock.featuredAppProviderIsObserver.toScala.map(b => b: Boolean) match {
+        case None | Some(true) => governanceLockKindObservers(lock.specification)
+        case Some(false) => Seq.empty
+      }) ++:
       foldSpecification(lock.specification)(
         spec =>
           governanceLockControllersObservers(spec.controllers, _.unlockControllers) ++

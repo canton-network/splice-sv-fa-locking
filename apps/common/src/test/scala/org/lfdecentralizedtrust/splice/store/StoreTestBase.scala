@@ -570,6 +570,7 @@ abstract class StoreTestBase
         },
         Optional.empty(),
         Instant.now().truncatedTo(ChronoUnit.MICROS),
+        Optional.of(false),
       ),
     )
 

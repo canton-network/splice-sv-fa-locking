@@ -113,6 +113,7 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       unlockControllers: Option[Seq[Seq[String]]],
       substitutionControllers: Option[Seq[Seq[String]]],
       vestingControllers: Option[Seq[Seq[String]]],
+      featuredAppProviderIsObserver: Option[Boolean],
   ): gl.GovernanceLock =
     new gl.GovernanceLock(
       dso,
@@ -122,6 +123,7 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       spec(kind, vesting, unlockControllers, substitutionControllers, vestingControllers),
       Optional.empty(),
       Instant.EPOCH,
+      featuredAppProviderIsObserver.map(Boolean.box).toJava,
     )
 
   private def substitution(
@@ -235,22 +237,28 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
 
         Seq(owner, provider).foreach { owner =>
           Seq(true, false).foreach { sv =>
-            val (kind, expectedProvider) =
-              if (sv) (superValidator, None) else (featuredApp, Some(provider))
+            Seq(None, Some(true), Some(false)).foreach { featuredAppProviderIsObserver =>
+              val (kind, expectedProvider) = (sv, featuredAppProviderIsObserver) match {
+                case (true, _) => (superValidator, None)
+                case (false, Some(false)) => (featuredApp, None)
+                case (false, None | Some(true)) => (featuredApp, Some(provider))
+              }
 
-            Seq(true, false).foreach { vesting =>
-              withClue(s"owner: $owner, sv: $sv, vesting: $vesting") {
-                glu.governanceLockInformees(
-                  lock(
-                    kind,
-                    vesting,
-                    owner,
-                    unlockControllers,
-                    substitutionControllers,
-                    vestingControllers,
-                  )
-                ) shouldBe
-                  (Seq(owner) ++ expectedProvider ++ expectedCustomControllers(vesting)).distinct
+              Seq(true, false).foreach { vesting =>
+                withClue(s"owner: $owner, sv: $sv, vesting: $vesting") {
+                  glu.governanceLockInformees(
+                    lock(
+                      kind,
+                      vesting,
+                      owner,
+                      unlockControllers,
+                      substitutionControllers,
+                      vestingControllers,
+                      featuredAppProviderIsObserver,
+                    )
+                  ) shouldBe
+                    (Seq(owner) ++ expectedProvider ++ expectedCustomControllers(vesting)).distinct
+                }
               }
             }
           }
