@@ -113,7 +113,11 @@ object GovernanceLockUtil {
   def substitutionInformees(substitution: gl.substitution.GovernanceLockSubstitution): Seq[String] =
     (substitution.owner +:
       substitution.target.owner +:
-      governanceLockKindObservers(substitution.target.specification) ++:
+      // The presence of `proposers` is an indicator that the featured app right provider is not an
+      // observer of the contract.
+      substitution.proposers.toScala.fold(
+        governanceLockKindObservers(substitution.target.specification)
+      )(_ => Seq.empty) ++:
       substitution.proposers.toScala.fold(Seq.empty[String])(_.asScala.toSeq) ++:
       substitutionControllers(substitution.target)).distinct
 
@@ -126,9 +130,6 @@ object GovernanceLockUtil {
   def unlockInformees(unlock: gl.unlock.UnlockProposal): Seq[String] =
     (unlock.specification.owner +:
       unlock.proposers.asScala.toSeq ++:
-      governanceLockKindObservers(
-        new gl.governancelockspecification.GLS_FullLock(unlock.specification.fullSpec)
-      ) ++:
       governanceLockControllersObservers(
         unlock.specification.fullSpec.controllers,
         _.unlockControllers,
@@ -137,9 +138,6 @@ object GovernanceLockUtil {
   def withdrawInformees(withdraw: gl.withdraw.WithdrawVestedFundsProposal): Seq[String] =
     (withdraw.specification.owner +:
       withdraw.proposers.asScala.toSeq ++:
-      governanceLockKindObservers(
-        new gl.governancelockspecification.GLS_VestingLock(withdraw.specification.vestingSpec)
-      ) ++:
       controllersSpecificationObservers(
         withdraw.specification.vestingSpec.vestingControllers
       )).distinct
