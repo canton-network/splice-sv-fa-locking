@@ -52,7 +52,7 @@ class DbScanRewardsReferenceStoreTest
 
   "DbScanRewardsReferenceStore" should {
 
-    "lookupFeaturedAppRightsAsOf returns correct contracts" in {
+    "lookupValidFeaturedAppRightsAsOf returns correct contracts" in {
       val store = mkStore()
       val far1 = featuredAppRight(userParty(1))
         .copy(createdAt = CantonTimestamp.ofEpochSecond(100).toInstant)
@@ -78,24 +78,24 @@ class DbScanRewardsReferenceStoreTest
           store.multiDomainAcsStore
         )
 
-        resultAt50 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(50))
+        resultAt50 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(50))
         _ = resultAt50 shouldBe empty
 
-        resultAt100 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(100))
+        resultAt100 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(100))
         _ = resultAt100.map(_.contract) shouldBe Seq(far1)
 
-        resultAt250 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(250))
+        resultAt250 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(250))
         _ = resultAt250.map(_.contract).toSet shouldBe Set(far1, far2)
 
-        resultAt300 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(300))
+        resultAt300 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(300))
         _ = resultAt300.map(_.contract).toSet shouldBe Set(far2, far3)
 
-        resultAt400 <- store.lookupFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(400))
+        resultAt400 <- store.lookupValidFeaturedAppRightsAsOf(CantonTimestamp.ofEpochSecond(400))
         _ = resultAt400.map(_.contract) shouldBe Seq(far2)
       } yield succeed
     }
 
-    "lookupFeaturedAppRightsAsOf ignores suspended rights while underlock enforcement is enabled" in {
+    "lookupValidFeaturedAppRightsAsOf ignores suspended rights while underlock enforcement is enabled" in {
       val store = mkStore()
       val far = featuredAppRight(userParty(1))
       val suspendedFar =
@@ -119,13 +119,13 @@ class DbScanRewardsReferenceStoreTest
           store.multiDomainAcsStore
         )
 
-        resultAt150 <- store.lookupFeaturedAppRightsAsOf(ts(150))
+        resultAt150 <- store.lookupValidFeaturedAppRightsAsOf(ts(150))
         _ = resultAt150.map(_.contract.contractId) should contain theSameElementsAs Seq(
           far.contractId,
           suspendedFar.contractId,
         )
 
-        resultAt200 <- store.lookupFeaturedAppRightsAsOf(ts(200))
+        resultAt200 <- store.lookupValidFeaturedAppRightsAsOf(ts(200))
         _ = resultAt200.map(_.contract.contractId) shouldBe Seq(far.contractId)
       } yield succeed
     }
