@@ -336,28 +336,13 @@ class HttpWalletHandler(
       val appKind = request.flatMap(_.appKind).map(FeaturedAppKindUtil.toDaml)
       val activityWeight =
         request.flatMap(_.activityWeight).map(Codec.tryDecode(Codec.JavaBigDecimal)(_))
-      val providerIsObserverRequested = request.flatMap(_.providerIsObserver).contains(true)
       val opsParties = request.flatMap(_.opsPartyIds).map { partyIds =>
         // Same limit as enforced by WalletAppInstall_FeaturedAppRights_SelfGrant
         maxSizeOrFail("ops_party_ids", partyIds, 10)
           .map(Codec.tryDecode(Codec.Party)(_).toProtoPrimitive)
       }
-      val key = userWallet.store.key
       for {
         amuletRules <- scanConnection.getAmuletRulesWithState()
-        // Older wallet versions do not have the `providerIsObserver` argument, and a `Some` value
-        // cannot be dropped when the command is downgraded. We therefore only set it when supported.
-        providerIsObserverSupport <- walletManager.packageVersionSupport
-          .supportsFeaturedAppRightProviderIsObserver(
-            Seq(key.endUserParty, key.validatorParty, key.dsoParty),
-            walletManager.clock.now,
-          )
-        providerIsObserver =
-          // The provider is an observer when the field is not set on the right, so we leave it unset
-          // when requested. This keeps the right usable with older amulet versions.
-          if (providerIsObserverRequested || !providerIsObserverSupport.supported)
-            java.util.Optional.empty[java.lang.Boolean]()
-          else java.util.Optional.of[java.lang.Boolean](false)
         result <- exerciseWalletAction((installCid, _) =>
           Future.successful(
             installCid
@@ -368,7 +353,8 @@ class HttpWalletHandler(
                 activityWeight.toJava,
                 appKind.toJava,
                 opsParties.map(_.asJava).toJava,
-                providerIsObserver,
+                // The right is always created visible to the provider. SV automation can hide it later.
+                None.toJava,
               )
               .map(_.exerciseResult.featuredAppRight)
           )

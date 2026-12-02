@@ -67,12 +67,12 @@ class FeaturedAppActivityMarkerIntegrationTest
     val charlie = onboardWalletUser(charlieWalletClient, aliceValidatorBackend)
     val aliceFeaturedAppRightCid = eventuallySucceeds() {
       aliceWalletClient
-        .selfGrantFeaturedAppRight(providerIsObserver = Some(true))
+        .selfGrantFeaturedAppRight()
         .toInterface(featuredapprightv1.FeaturedAppRight.INTERFACE)
     }
     val bobFeaturedAppRightCid = eventuallySucceeds() {
       bobWalletClient
-        .selfGrantFeaturedAppRight(providerIsObserver = Some(true))
+        .selfGrantFeaturedAppRight()
         .toInterface(featuredapprightv1.FeaturedAppRight.INTERFACE)
     }
 

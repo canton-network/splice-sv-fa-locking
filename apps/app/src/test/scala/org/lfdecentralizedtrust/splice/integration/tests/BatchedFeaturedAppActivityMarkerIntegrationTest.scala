@@ -159,12 +159,8 @@ class BatchedFeaturedAppActivityMarkerIntegrationTest
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
     val bob = onboardWalletUser(bobWalletClient, bobValidatorBackend)
     val splitwell = onboardWalletUser(splitwellWalletClient, splitwellValidatorBackend)
-    // The `BatchedMarkersProxy` fetches the featured app right, which needs the provider to be an observer.
-    // Featured app rights are only hidden from the provider when activity markers are not used.
-    val aliceFeaturedAppRightCid =
-      aliceWalletClient.selfGrantFeaturedAppRight(providerIsObserver = Some(true))
-    val splitwellFeaturedAppRightCid =
-      splitwellWalletClient.selfGrantFeaturedAppRight(providerIsObserver = Some(true))
+    val aliceFeaturedAppRightCid = aliceWalletClient.selfGrantFeaturedAppRight()
+    val splitwellFeaturedAppRightCid = splitwellWalletClient.selfGrantFeaturedAppRight()
     val aliceProxy = createBatchedMarkersProxy(aliceValidatorBackend, alice)
     val splitwellProxy = createBatchedMarkersProxy(splitwellValidatorBackend, splitwell)
     val (_, verdict) = actAndCheck(

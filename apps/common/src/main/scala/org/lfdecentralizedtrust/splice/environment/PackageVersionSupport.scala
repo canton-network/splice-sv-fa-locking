@@ -128,24 +128,6 @@ trait PackageVersionSupport extends NamedLogging {
       ignoreRedundantCheck = false,
     )
 
-  /** Whether `WalletAppInstall_FeaturedAppRights_SelfGrant` takes the `providerIsObserver` argument,
-    * which sets the field of the same name on the `FeaturedAppRight`.
-    */
-  def supportsFeaturedAppRightProviderIsObserver(
-      parties: Seq[PartyId],
-      now: CantonTimestamp,
-  )(implicit
-      tc: TraceContext
-  ): Future[FeatureSupport] =
-    isDarSupported(
-      parties,
-      PackageIdResolver.Package.SpliceWallet,
-      now,
-      DarResources.wallet,
-      DarResources.wallet_0_1_27,
-      ignoreRedundantCheck = false,
-    )
-
   def supportsTbarV1_1(parties: Seq[PartyId], now: CantonTimestamp)(implicit
       tc: TraceContext
   ): Future[FeatureSupport] =
