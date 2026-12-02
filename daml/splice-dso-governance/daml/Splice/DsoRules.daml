@@ -30,9 +30,11 @@ import Splice.TokenStandard.Utils qualified as TSU
 
 import Splice.ExternalPartyConfigState
 import Splice.Round
+import Splice.TextLimits qualified as TextLimits
 import Splice.Types
 import Splice.ValidatorLicense
 import Splice.Wallet.Subscriptions
+import Splice.Amulet.DedicatedSynchronizer (DedicatedSynchronizer(..), DedicatedSynchronizerConfig, DedicatedSynchronizer_UpdateConfig(..), DedicatedSynchronizer_UpdateConfigResult)
 import Splice.DecentralizedSynchronizer (MemberTraffic)
 
 import qualified Splice.CometBft as CometBft
@@ -131,6 +133,12 @@ data DsoRules_ActionRequiringConfirmation
     -- ^ Update a specific featured app right.
   | SRARC_CreateFeaturedAppConfigUpdateInstruction DsoRules_CreateFeaturedAppConfigUpdateInstruction
     -- ^ Voted action to change to a featured app right's config.
+  | SRARC_RegisterSynchronizer DsoRules_RegisterSynchronizer
+    -- ^ Voted action to register a dedicated synchronizer with its paymaster.
+  | SRARC_UpdateSynchronizerRegistration DsoRules_UpdateSynchronizerRegistration
+    -- ^ Voted action to change the config of a dedicated synchronizer.
+  | SRARC_ArchiveSynchronizerRegistration DsoRules_ArchiveSynchronizerRegistration
+    -- ^ Voted action to offboard a dedicated synchronizer by archiving it.
   | SRARC_CreateFeaturedAppUnderlockInstruction DsoRules_CreateFeaturedAppUnderlockInstruction
     -- ^ Record that a featured app provider has been observed underlocked.
   | SRARC_CreateRevokeFeaturedAppRightInstruction DsoRules_CreateRevokeFeaturedAppRightInstruction
@@ -471,6 +479,17 @@ data DsoRules_AllocateUnallocatedUnclaimedActivityRecordResult = DsoRules_Alloca
 data DsoRules_ExpireUnallocatedUnclaimedActivityRecordResult = DsoRules_ExpireUnallocatedUnclaimedActivityRecordResult
   deriving (Serializable)
 
+data DsoRules_RegisterSynchronizerResult = DsoRules_RegisterSynchronizerResult with
+    dedicatedSynchronizerCid : ContractId DedicatedSynchronizer
+  deriving (Serializable)
+
+data DsoRules_UpdateSynchronizerRegistrationResult = DsoRules_UpdateSynchronizerRegistrationResult with
+    result : DedicatedSynchronizer_UpdateConfigResult
+  deriving (Serializable)
+
+data DsoRules_ArchiveSynchronizerRegistrationResult = DsoRules_ArchiveSynchronizerRegistrationResult {}
+  deriving (Serializable)
+
 data DsoRules_ExpireUnclaimedActivityRecordResult = DsoRules_ExpireUnclaimedActivityRecordResult with
     unclaimedRewardCid : ContractId UnclaimedReward
   deriving (Serializable)
@@ -686,7 +705,8 @@ template DsoRules with
         newSvParticipantId : Text
         joinedAsOfRound : Round
       controller dso
-      do newDsoRules <- dsoRules_addSv this arg
+      do TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength newSvName
+         newDsoRules <- dsoRules_addSv this arg
          return DsoRules_AddSvResult with ..
 
     choice DsoRules_OffboardSv : DsoRules_OffboardSvResult
@@ -874,6 +894,7 @@ template DsoRules with
       controller confirmer
       do
         require "Confirmer is an SV" (confirmer `Map.member` svs)
+        requireWellformedAction config action
         now <- getTime
         let expiresAt = now `addRelTime` config.actionConfirmationTimeout
         confirmation <- create Confirmation with
@@ -923,6 +944,7 @@ template DsoRules with
           None -> fail "Requester is not an SV"
           Some info -> pure (info.name)
         requireWellformedReason config reason
+        requireWellformedAction config action
         now <- getTime
         let voteBefore = case voteRequestTimeout of
               Some value ->
@@ -1496,6 +1518,9 @@ template DsoRules with
       controller sponsor
       do
         require "Sponsor is an SV" (sponsor `Map.member` svs)
+        TextLimits.requireMaxLength "candidateName" TextLimits.maxIdentifierLength arg.candidateName
+        TextLimits.requireMaxLength "token" TextLimits.maxSvOnboardingTokenLength arg.token
+        TextLimits.requireSvOnboardingTokenCharacters arg.token
         now <- getTime
         let expiresAt = now `addRelTime` config.svOnboardingRequestTimeout
         onboardingRequest <- create SvOnboardingRequest with ..
@@ -1534,6 +1559,7 @@ template DsoRules with
         reason : Text
       controller dso
       do
+        TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength newSvName
         ensureNeverOperatedNode newSvParty this
         if (not isDevNet)
           then
@@ -2260,6 +2286,50 @@ template DsoRules with
           expectedDso = dso
         pure DsoRules_BootstrapExternalPartyConfigStateResult
 
+    -- Dedicated synchronizer registry
+    ----------------------------------
+
+    nonconsuming choice DsoRules_RegisterSynchronizer : DsoRules_RegisterSynchronizerResult
+      -- ^ Registers a dedicated synchronizer by creating its `DedicatedSynchronizer`. The config's
+      -- paymaster pays for the synchronizer's traffic on the decentralized synchronizer.
+      -- Registration is the only way a `DedicatedSynchronizer` is created.
+      with
+        synchronizerId : Text -- ^ Id of the dedicated synchronizer to register.
+        config : DedicatedSynchronizerConfig -- ^ The synchronizer's config.
+      controller dso
+      do
+        dedicatedSynchronizerCid <- create DedicatedSynchronizer with
+          dso
+          synchronizerId
+          config
+        pure DsoRules_RegisterSynchronizerResult with dedicatedSynchronizerCid
+
+    nonconsuming choice DsoRules_UpdateSynchronizerRegistration : DsoRules_UpdateSynchronizerRegistrationResult
+      -- ^ Changes the config of a dedicated synchronizer. The synchronizer id identifies the
+      -- `DedicatedSynchronizer` and does not change. The vote names its contract id, so it fails
+      -- if the contract was changed or archived after the vote was requested. We expect a dedicated
+      -- synchronizer's config to change very rarely, so this is acceptable.
+      with
+        dedicatedSynchronizerCid : ContractId DedicatedSynchronizer
+        update : DedicatedSynchronizer_UpdateConfig
+      controller dso
+      do
+        void $ fetchChecked (ForDso with dso) dedicatedSynchronizerCid
+        result <- exercise dedicatedSynchronizerCid update
+        pure DsoRules_UpdateSynchronizerRegistrationResult with result
+
+    nonconsuming choice DsoRules_ArchiveSynchronizerRegistration : DsoRules_ArchiveSynchronizerRegistrationResult
+      -- ^ Offboards a dedicated synchronizer by archiving its `DedicatedSynchronizer`, after which
+      -- its paymaster can no longer buy traffic for it. As for an update, the vote names the
+      -- contract id, so it fails if another vote changed the contract first. We accept that race,
+      -- as a dedicated synchronizer's config changes very rarely.
+      with
+        dedicatedSynchronizerCid : ContractId DedicatedSynchronizer
+      controller dso
+      do
+        void $ fetchAndArchive (ForDso with dso) dedicatedSynchronizerCid
+        pure DsoRules_ArchiveSynchronizerRegistrationResult {}
+
 
 pruneAtLeastOne : Ord t => t -> Schedule t a -> Optional (Schedule t a)
 pruneAtLeastOne now schedule =
@@ -2323,6 +2393,9 @@ executeActionRequiringConfirmation dso dsoRulesCid amuletRulesCid act = case act
       SRARC_CreateUnallocatedUnclaimedActivityRecord choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateBootstrapExternalPartyConfigStateInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateFeaturedAppConfigUpdateInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_RegisterSynchronizer choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_UpdateSynchronizerRegistration choiceArg -> void $ exercise dsoRulesCid choiceArg
+      SRARC_ArchiveSynchronizerRegistration choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateFeaturedAppUnderlockInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
       SRARC_CreateRevokeFeaturedAppRightInstruction choiceArg -> void $ exercise dsoRulesCid choiceArg
   ARC_AnsEntryContext with .. -> do
@@ -2352,6 +2425,40 @@ requireWellformedReason : DsoRulesConfig -> Reason -> Update ()
 requireWellformedReason config reason = do
   require "Reason URL is not too long" (T.length reason.url <= config.maxTextLength)
   require "Reason body is not too long" (T.length reason.body <= config.maxTextLength)
+
+-- | Check the length of the `Text` values of an action when it is proposed or confirmed,
+-- as the stores index the whole action.
+requireWellformedAction : DsoRulesConfig -> ActionRequiringConfirmation -> Update ()
+requireWellformedAction config act = case act of
+  ARC_DsoRules with .. -> case dsoAction of
+    SRARC_AddSv arg -> do
+      TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength arg.newSvName
+      TextLimits.requireMaxLength "newSvParticipantId" TextLimits.maxIdentifierLength arg.newSvParticipantId
+    SRARC_ConfirmSvOnboarding arg -> do
+      TextLimits.requireMaxLength "newSvName" TextLimits.maxIdentifierLength arg.newSvName
+      TextLimits.requireMaxLength "newParticipantId" TextLimits.maxIdentifierLength arg.newParticipantId
+      -- The SV app sets the reason to the candidate's onboarding token.
+      TextLimits.requireMaxLength "reason" TextLimits.maxSvOnboardingTokenLength arg.reason
+    SRARC_CreateUnallocatedUnclaimedActivityRecord arg ->
+      TextLimits.requireMaxLength "reason" config.maxTextLength arg.reason
+    SRARC_OffboardSv _ -> pure ()
+    SRARC_GrantFeaturedAppRight _ -> pure ()
+    SRARC_RevokeFeaturedAppRight _ -> pure ()
+    SRARC_UpdateFeaturedAppRight _ -> pure ()
+    SRARC_SetConfig _ -> pure ()
+    SRARC_UpdateSvRewardWeight _ -> pure ()
+    SRARC_CreateExternalPartyAmuletRules _ -> pure ()
+    SRARC_CreateTransferCommandCounter _ -> pure ()
+    SRARC_CreateBootstrapExternalPartyConfigStateInstruction _ -> pure ()
+    SRARC_CreateFeaturedAppConfigUpdateInstruction _ -> pure ()
+    SRARC_RegisterSynchronizer _ -> pure ()
+    SRARC_UpdateSynchronizerRegistration _ -> pure ()
+    SRARC_ArchiveSynchronizerRegistration _ -> pure ()
+    SRARC_CreateFeaturedAppUnderlockInstruction _ -> pure ()
+    SRARC_CreateRevokeFeaturedAppRightInstruction _ -> pure ()
+  ARC_AmuletRules _ -> pure ()
+  ARC_AnsEntryContext _ _ -> pure ()
+  ExtActionRequiringConformation _ -> pure ()
 
 requireWellformedVote : DsoRulesConfig -> Vote -> Update ()
 requireWellformedVote config vote = do

@@ -193,7 +193,7 @@ class DbValidatorStore private (
           acsStoreId,
           domainMigrationId,
           walletCodegen.WalletAppInstall.COMPANION,
-          where = sql"""user_name = ${lengthLimited(endUserName)}""",
+          where = ValidatorTables.HashIndexedColumns.userName.equalTo(endUserName),
           orderLimit = sql"limit 1",
         ).headOption,
         "lookupInstallByName",
@@ -216,8 +216,7 @@ class DbValidatorStore private (
             acsStoreId,
             domainMigrationId,
             walletCodegen.WalletAppInstall.COMPANION,
-            sql"""user_name = ${lengthLimited(endUserName)}
-            """,
+            ValidatorTables.HashIndexedColumns.userName.equalTo(endUserName),
             sql"limit 1",
           ).headOption,
           "lookupWalletInstallByNameWithOffset",
@@ -244,8 +243,9 @@ class DbValidatorStore private (
                 acsStoreId,
                 domainMigrationId,
                 TransferPreapproval.COMPANION,
-                additionalWhere =
-                  sql"""and contract_expires_at < ${now.plus(renewalDuration.asJava)}
+                // Expired preapprovals cannot be renewed; retrying them would block the others.
+                additionalWhere = sql"""and contract_expires_at > $now
+                and contract_expires_at < ${now.plus(renewalDuration.asJava)}
               """,
               ),
               "listExpiringTransferPreapprovals",

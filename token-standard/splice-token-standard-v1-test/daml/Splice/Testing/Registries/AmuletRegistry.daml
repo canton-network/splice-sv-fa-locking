@@ -249,13 +249,13 @@ registryApi_getTransferFactory registry arg = do
   featuredAppRightC <- case optPreapproval of
     None -> pure emptyOpenApiChoiceContext
     Some preapproval -> getFeaturedAppRightContext registry preapproval.provider
-  let governanceLockRequest = parseGovernanceLockRequestTSv1 @(Either Text)
-        registry.dso
-        arg.transfer.sender
-        arg.transfer.receiver
-        externalPartyConfigState.governanceLockConfig
-        arg.transfer.meta
-      governanceLockTarget = case governanceLockRequest of
+  governanceLockRequest <- tryFailureStatus $ parseGovernanceLockRequestTSv1
+    registry.dso
+    arg.transfer.sender
+    arg.transfer.receiver
+    externalPartyConfigState.governanceLockConfig
+    arg.transfer.meta
+  let governanceLockTarget = case governanceLockRequest of
         Left _ -> None
         Right (GLR_CreateGovernanceLock _fullSpec) -> None
         Right (GLR_UnlockGovernanceLock target _unlockAmount _vestingStartTime) -> Some target

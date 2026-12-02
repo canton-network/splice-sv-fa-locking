@@ -8,6 +8,7 @@ import DA.Assert
 import DA.Date (Month(..), date)
 import DA.NonEmpty qualified as NonEmpty
 import DA.Optional
+import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
 import DA.Time (days, time)
 import DA.Validation
@@ -94,6 +95,10 @@ test_governanceLockKindParser = do
   -- The subject of an SV lock must only contain alphanumeric characters or hyphens
   expectErrors [invalidLockSubjectMessage "SV name" GLT_SuperValidator invalidSVName] $
     run [kind GLT_SuperValidator, subject invalidSVName]
+
+  -- The length of SV names is checked by `parseGovernanceLockRequestTSv1`, not by this parser
+  let longSvName = Text.implode (replicate 256 "s")
+  expectSuccess (GLK_SuperValidatorRightsOwner longSvName) $ run [kind GLT_SuperValidator, subject longSvName]
 
 -- Memo parser
 ------------------
