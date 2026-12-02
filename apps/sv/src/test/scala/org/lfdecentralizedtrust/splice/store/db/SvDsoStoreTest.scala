@@ -330,6 +330,46 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
               Seq(controlledLock.contractId, otherLock.contractId)
           }
         }
+
+        s"respects an ignored provider only if they observe the lock ($storeKind)" in {
+          val provider = userParty(1)
+          def faLock(owner: PartyId, featuredAppProviderIsObserver: Option[Boolean]) =
+            governanceLock(
+              owner,
+              amount = BigDecimal(10),
+              kind = new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              ),
+              vestingEndTime = Some(time(2).toInstant),
+              featuredAppProviderIsObserver = featuredAppProviderIsObserver,
+            )
+          // Locks created before `featuredAppProviderIsObserver` was added have the provider
+          // as an observer.
+          val legacyLock = faLock(userParty(2), None)
+          val observedLock = faLock(userParty(3), Some(true))
+          val unobservedLock = faLock(userParty(4), Some(false))
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(Seq(legacyLock, observedLock, unobservedLock))(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredVestingLocks(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set(provider)) should contain theSameElementsAs Seq(
+              unobservedLock.contractId
+            )
+            // A party that is not involved must not filter anything out.
+            cidsIgnoring(Set(userParty(9))) should contain theSameElementsAs
+              Seq(legacyLock, observedLock, unobservedLock).map(_.contractId)
+          }
+        }
       }
 
     }

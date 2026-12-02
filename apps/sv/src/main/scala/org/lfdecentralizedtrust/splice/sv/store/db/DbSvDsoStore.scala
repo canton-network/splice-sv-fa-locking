@@ -1473,9 +1473,7 @@ class DbSvDsoStore private (
               // provider is unavailable. The presence of `proposers` is an indicator that the
               // featured app right provider is not an observer of the contract, so the subject is
               // not checked then.
-              """case when acs.create_arguments->>'proposers' is null
-                then jsonb_build_array(acs.governance_lock_subject)
-                else '[]'::jsonb end""",
+              makeGovernanceLockSubjectObserverArray("acs.create_arguments->>'proposers' is null"),
           )
           synchronizerId <- getDsoRules().map(_.domain)
           rows <- storage.query(
@@ -2255,10 +2253,7 @@ class DbSvDsoStore private (
             unavailablePartiesStore,
             Seq("acs.create_arguments->>'owner'"),
             allGovernanceLockControllersJsonPaths.map(createArgumentsJsonPathArray) :+
-              // The subject is only checked when the featured app provider is an observer.
-              """case when acs.create_arguments->>'featuredAppProviderIsObserver' = 'false'
-                then '[]'::jsonb
-                else jsonb_build_array(acs.governance_lock_subject) end""",
+              governanceLockSubjectObserverArray,
           )
           synchronizerId <- getDsoRules().map(_.domain)
           result <- storage.query(
