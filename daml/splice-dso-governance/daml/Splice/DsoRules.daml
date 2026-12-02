@@ -1240,7 +1240,7 @@ template DsoRules with
       do
         void $ getAndValidateSvParty this (Some sv)
         right <- fetchAndArchive (ForDso with dso) featuredAppRightCid
-        TSU.requireMatchExpected ("providerIsObserver", fromOptional True right.providerIsObserver) True
+        TSU.requireMatchExpected ("providerIsObserver", fromOptional defaultProviderIsObserver right.providerIsObserver) True
         featuredAppRightCid <- create right with providerIsObserver = Some False
         pure DsoRules_HideFeaturedAppRightFromProviderResult with featuredAppRightCid
 
@@ -1267,9 +1267,7 @@ template DsoRules with
             appKind = valueUnlessDefault appKind defaultAppKind
             opsParties = dedupSort <$> valueUnlessDefault opsParties defaultOpsParties
             underlockPermanentAt
-            providerIsObserver = case providerIsObserver of
-              Some True -> None
-              _ -> providerIsObserver
+            providerIsObserver = valueUnlessDefault providerIsObserver defaultProviderIsObserver
 
         featuredAppRight <- case rightCids of
           [] -> pure None
@@ -1286,6 +1284,7 @@ template DsoRules with
               getActivityWeight right = fromOptional defaultAppActivityWeight right.activityWeight
               getAppKind right = fromOptional defaultAppKind right.appKind
               getOpsParties right = Set.fromList $ fromOptional defaultOpsParties right.opsParties
+              getProviderIsObserver right = fromOptional defaultProviderIsObserver right.providerIsObserver
 
               (activityWeight, appKind, opsParties, underlockPermanentAt, providerIsObserver) = foldl
                 (\(accActivityWeight, accAppKind, accOpsParties, accUnderlockPermanentAt, accProviderIsObserver) right -> (
@@ -1295,16 +1294,14 @@ template DsoRules with
                   case (accUnderlockPermanentAt, right.underlockPermanentAt) of
                     (Some x, Some y) -> Some $ min x y
                     _ -> optional right.underlockPermanentAt Some accUnderlockPermanentAt,
-                  case (accProviderIsObserver, right.providerIsObserver) of
-                    (None, None) -> None
-                    (x, y) -> Some $ fromOptional True x || fromOptional True y
+                  accProviderIsObserver || getProviderIsObserver right
                 ))
                 (
                   getActivityWeight firstRight,
                   getAppKind firstRight,
                   getOpsParties firstRight,
                   firstRight.underlockPermanentAt,
-                  firstRight.providerIsObserver
+                  getProviderIsObserver firstRight
                 )
                 otherRights
 
@@ -1315,7 +1312,7 @@ template DsoRules with
                 appKind = Some appKind
                 opsParties = Some (Set.toList opsParties)
                 underlockPermanentAt
-                providerIsObserver
+                providerIsObserver = Some providerIsObserver
 
             if mergedRight == normalizeRight firstRight
               then pure $ Some firstCid
