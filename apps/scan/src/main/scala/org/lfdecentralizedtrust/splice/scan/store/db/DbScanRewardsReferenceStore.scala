@@ -269,9 +269,6 @@ class DbScanRewardsReferenceStore private (
       upperBoundIncl,
     )
 
-  /** Suspended rights are excluded while featured app underlock enforcement is enabled
-    * in the DsoRules active as of the given time, so that all SVs switch over in the same round.
-    */
   def lookupValidFeaturedAppRightsAsOf(
       asOf: CantonTimestamp
   )(implicit

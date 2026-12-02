@@ -42,7 +42,6 @@
 
   - Scan App
 
-<<<<<<< HEAD
     - SVs can enable bulk storage: Scan exports its update history and daily ACS snapshots to S3-compatible object
       storage. It is optional for now. See [SV Bulk Storage](https://docs.canton.network/global-synchronizer/production-operations/sv-bulk-storage)
       for the buckets, credentials and Helm values, and the commented `bulkStorage` section in the example `scan-values.yaml`.
@@ -51,26 +50,13 @@
       `/registry/transfer-instruction/v2/transfer-factory`) now return the synchronizer's `DedicatedSynchronizer`
       contract in the choice context under the `dedicated-synchronizer` key. The synchronizer's paymaster needs it
       to buy traffic for the synchronizer through the token standard.
-=======
-    - Removed the internal `/v0/transfer-command-counter/{party}` and `/v0/transfer-command/status` endpoints.
-      Most of the deprecated TransferCommand functionality has already been removed in splice 0.8.0, this removes
-      the remaining parts.
-    - Removed the deprecated `/v0/amulet-config-for-round` endpoint. Use the `transferConfigUsd` and `amuletPrice`
-      fields of the `OpenMiningRound` contracts returned by `/v0/open-and-issuing-mining-rounds` instead.
-    - The `DeleteCorruptAcsSnapshotTrigger` is removed because it is obsolete.
-    - Scan switches its update history to tables partitioned by record time. On the first start, a database migration
-      renames the existing update history tables to `*_legacy` (no data is copied) and creates the new tables. Scan reads
-      from both. After this migration, Scan cannot be downgraded to an earlier version.
-    - ACS snapshots are now always stored in per-snapshot tables. The `per-acs-snapshot-tables-enabled` setting is
-      deprecated: `true` is accepted and has no effect, `false` is rejected at startup. Remove it from your configuration.
-    - An SV that joins after the switch cannot backfill update history from other SVs until a later release.
-    - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
-      for insufficient featured app locks. This applies to rounds that open while `featuredAppUnderlockEnforcementEnabled`
-      is set in the `governanceLockManagementConfig` of the `DsoRules` config.
->>>>>>> bd6b465639 ([ci] Ignore suspended featured app rights in traffic-based app rewards)
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
+
+    - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
+      for insufficient featured app locks. This applies to rounds that open while `featuredAppUnderlockEnforcementEnabled`
+      is set in the `governanceLockManagementConfig` of the `DsoRules` config.
 
   - SV App
 
