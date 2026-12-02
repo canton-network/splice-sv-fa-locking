@@ -7,7 +7,6 @@ import org.lfdecentralizedtrust.splice.http.v0.{definitions, validator_public as
 import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftScanConnection
 import org.lfdecentralizedtrust.splice.validator.store.ValidatorStore
 import com.digitalasset.canton.caching.ScaffeineCache
-import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.tracing.Spanning
 import com.github.blemale.scaffeine.Scaffeine
@@ -15,12 +14,12 @@ import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 
 import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.duration.*
 
 class HttpValidatorPublicHandler(
     store: ValidatorStore,
     scanConnection: BftScanConnection,
     validatorUserName: String,
-    featuredAppRightCacheTimeToLive: NonNegativeFiniteDuration,
     protected val loggerFactory: NamedLoggerFactory,
 )(implicit
     ec: ExecutionContext,
@@ -35,7 +34,7 @@ class HttpValidatorPublicHandler(
   // Cached to avoid a scan request on every call of this public endpoint.
   private val isFeaturedCache =
     ScaffeineCache.buildTracedAsync[Future, Unit, Boolean](
-      Scaffeine().expireAfterWrite(featuredAppRightCacheTimeToLive.asFiniteApproximation),
+      Scaffeine().expireAfterWrite(5.minutes),
       implicit tc =>
         _ => scanConnection.lookupFeaturedAppRight(store.key.validatorParty).map(_.isDefined),
     )(logger, "validatorIsFeatured")
