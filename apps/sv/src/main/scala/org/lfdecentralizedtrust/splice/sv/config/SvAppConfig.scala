@@ -13,6 +13,7 @@ import com.digitalasset.canton.admin.api.client.data.{
   SubmissionRequestAmplification,
   SubscriptionLivenessLimits,
   AcsCommitmentLimits,
+  BftOrdererLimits,
   SynchronizerLimits,
   TopologyLimits,
   TransactionProtocolLimits,
@@ -47,6 +48,7 @@ import org.lfdecentralizedtrust.splice.config.{
   SpliceBackendConfig,
   SpliceInstanceNamesConfig,
   SpliceParametersConfig,
+  SpliceNodeBatchingConfig,
   SplicePostgresConfig,
 }
 import org.lfdecentralizedtrust.splice.environment.{
@@ -485,7 +487,8 @@ case class SvAppBackendConfig(
       NonNegativeFiniteDuration.ofMinutes(1),
     mergeFeaturedAppRightsInterval: NonNegativeFiniteDuration =
       NonNegativeFiniteDuration.ofMinutes(1),
-    parameters: SpliceParametersConfig = SpliceParametersConfig(batching = BatchingConfig()),
+    parameters: SpliceParametersConfig =
+      SpliceParametersConfig(batching = SpliceNodeBatchingConfig()),
     extraBeneficiaries: Seq[BeneficiaryConfig] = Seq.empty,
     enableOnboardingParticipantPromotionDelay: Boolean = true,
     onboardingPollingInterval: Option[NonNegativeFiniteDuration],
@@ -670,8 +673,6 @@ final case class SvSequencerConfig(
     // TODO (#845): consider reading config value from participant instead of configuring here
     sequencerAvailabilityDelay: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofSeconds(60),
     pruning: Option[SequencerPruningConfig] = None,
-    // TODO (#8263): remove once DA BFT is the only supported sequencer
-    isCantonBftSequencer: Boolean = true,
     cantonBftPruning: Option[PruningConfig] = Some(
       PruningConfig(
         cron = "0 /10 * * * ?", // Run every 10min,
@@ -744,9 +745,15 @@ object SvSynchronizerNodeConfig {
       maxTransactionTreeDepth = PositiveInt.MaxValue,
       maxSignaturesPerEnvelope = TransactionProtocolLimits.default.maxSignaturesPerEnvelope,
       maxQuorumSize = TransactionProtocolLimits.default.maxQuorumSize,
+      maxViewsPerMessage = TransactionProtocolLimits.default.maxViewsPerMessage,
+      maxContractsPerView = TransactionProtocolLimits.default.maxContractsPerView,
+      maxExternalCallResultsPerView =
+        TransactionProtocolLimits.default.maxExternalCallResultsPerView,
     ),
     topologyLimits = TopologyLimits.default,
     acsCommitmentLimits = AcsCommitmentLimits.default,
+    bftOrdererLimits = BftOrdererLimits.default,
+    maxSequencersPerSynchronizer = SynchronizerLimits.default.maxSequencersPerSynchronizer,
   )
 }
 
@@ -789,6 +796,8 @@ final case class RangeConfig(
 
 final case class UnavailablePartiesBackoffParameters(
     baseIgnoreDuration: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMinutes(10),
+    // random jitter in [0, baseIgnoreDurationJitter) added to the base duration of newly ignored parties
+    baseIgnoreDurationJitter: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofMinutes(2),
     // 24h: 100k parties with 1 task each leads to 100k / (24*3600s) = 1.15 tasks/s
     maxIgnoreDuration: NonNegativeFiniteDuration = NonNegativeFiniteDuration.ofHours(24),
 )

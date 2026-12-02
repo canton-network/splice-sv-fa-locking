@@ -22,6 +22,7 @@ module Splice.GovernanceLock.Request (
 ) where
 
 import DA.Action (unless)
+import DA.Fail (ActionFailWithStatus)
 import DA.Optional
 import DA.Text qualified as Text
 import DA.Time
@@ -39,6 +40,7 @@ import Splice.GovernanceLock.Substitution
 import Splice.GovernanceLock.Transfer
 import Splice.GovernanceLock.Unlock
 import Splice.GovernanceLock.Withdraw
+import Splice.TextLimits (maxIdentifierLength, requireMaxLength)
 import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
 import Splice.Util.Memo
 import Splice.Util.Parser
@@ -404,10 +406,28 @@ governanceLockRequestTSv1Parser dso sender receiver config = governanceLockReque
     checkReceiverIsLockManager =
       unless (receiver == lockManagerParty) $ assertFail ("Invalid receiver: '" <> show receiver <> "'")
 
-parseGovernanceLockRequestTSv1 : CanAssert m => Party -> Party -> Party -> Optional GovernanceLockConfig -> Metadata -> m GovernanceLockRequest
+-- | Parse a TSv1 governance lock request from the metadata of a transfer.
+-- Fails with `textTooLongFailure` if the SV name of the lock kind is too long.
+parseGovernanceLockRequestTSv1
+  :  (CanAssert m, ActionFailWithStatus m)
+  => Party -> Party -> Party -> Optional GovernanceLockConfig -> Metadata -> m GovernanceLockRequest
 parseGovernanceLockRequestTSv1 dso sender receiver config meta = do
   memo <- parseGovernanceLockMemo meta
-  assertParsed (governanceLockRequestTSv1Parser dso sender receiver config) memo
+  request <- assertParsed (governanceLockRequestTSv1Parser dso sender receiver config) memo
+  -- Checked here rather than in the parser, as the parser cannot fail with a `FailureStatus`.
+  requireGovernanceLockKindWithinTextLimits $ case request of
+    GLR_CreateGovernanceLock{fullSpecification} -> fullSpecification.kind
+    GLR_UnlockGovernanceLock{target} -> governanceLockKind target.specification
+    GLR_TransferLock{source} -> governanceLockKind source.specification
+    GLR_WithdrawVestingLock{target} -> governanceLockKind target.specification
+    GLR_SubstituteLock{target} -> governanceLockKind target.specification
+  pure request
+
+requireGovernanceLockKindWithinTextLimits : ActionFailWithStatus m => GovernanceLockKind -> m ()
+requireGovernanceLockKindWithinTextLimits kind = case kind of
+  GLK_FeaturedApp _ -> pure ()
+  GLK_ProvisionalFeaturedApp _ -> pure ()
+  GLK_SuperValidatorRightsOwner svName -> requireMaxLength "svName" maxIdentifierLength svName
 
 targetLockOwnerParser : Parser Memo Party
 targetLockOwnerParser = partyMemoFieldParser targetLockOwnerMemoKey
