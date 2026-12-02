@@ -615,7 +615,7 @@ template WalletAppInstall
       controller validatorParty
       do -- checks that the end user is the provider
          -- The provider is not necessarily a stakeholder of the featured app right, so we fetch it via its choice
-         _ <- fetchPublicReferenceData (ForOwner with dso = dsoParty; owner = endUserParty) cid (FeaturedAppRight_Fetch endUserParty)
+         _ <- fetchPublicReferenceData (ForOwner with dso = dsoParty; owner = endUserParty) cid FeaturedAppRight_Fetch
          exercise cid $ FeaturedAppRight_Cancel
          pure WalletAppInstall_FeaturedAppRights_CancelResult
 

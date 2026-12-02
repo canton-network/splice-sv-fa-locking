@@ -56,11 +56,12 @@ testFeaturedAppRightFetch = do
   Some right <- queryContractId app.dso rightCid
   Some rightD <- queryDisclosure app.dso rightCid
 
-  -- any party can fetch the right with disclosure
-  fetched1 <- submit (actAs provider1.primaryParty <> disclose rightD) $ exerciseCmd rightCid (FeaturedAppRight_Fetch provider1.primaryParty)
-  fetched2 <- submit (actAs alice.primaryParty <> disclose rightD) $ exerciseCmd rightCid (FeaturedAppRight_Fetch alice.primaryParty)
-  fetched1 === right
-  fetched2 === right
+  -- the provider can fetch the right with disclosure, even though they are not an observer
+  fetched <- submit (actAs provider1.primaryParty <> disclose rightD) $ exerciseCmd rightCid FeaturedAppRight_Fetch
+  fetched === right
+
+  -- other parties cannot, even with disclosure
+  submitMustFail (actAs alice.primaryParty <> disclose rightD) $ exerciseCmd rightCid FeaturedAppRight_Fetch
 
 testFeaturedTransfersForAllProviderIsObserverValues : Script ()
 testFeaturedTransfersForAllProviderIsObserverValues = do

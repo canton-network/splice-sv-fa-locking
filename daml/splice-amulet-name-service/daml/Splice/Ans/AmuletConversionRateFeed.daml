@@ -65,7 +65,7 @@ template AmuletConversionRateFeed
            forA_ markerContextO $ \markerContext -> do
              _ <- fetchPublicReferenceData ForOwner{dso, owner = publisher}
                (fromInterfaceContractId @FeaturedAppRight markerContext.featuredAppRightCid)
-               (FeaturedAppRight_Fetch publisher)
+               FeaturedAppRight_Fetch
              exercise markerContext.featuredAppRightCid Api.FeaturedAppRight_CreateActivityMarker
                with
                  beneficiaries = markerContext.beneficiaries

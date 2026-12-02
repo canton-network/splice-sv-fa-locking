@@ -1358,7 +1358,7 @@ getUnsuspendedFeaturedAppProvider dso contextFeaturedAppRight provider = do
     None -> pure None
     Some featuredAppRightCid -> do
       -- The provider is not necessarily a stakeholder of the featured app right, so we fetch it via its choice
-      right <- fetchPublicReferenceData (ForOwner with dso; owner = provider) featuredAppRightCid (FeaturedAppRight_Fetch provider)
+      right <- fetchPublicReferenceData (ForOwner with dso; owner = provider) featuredAppRightCid FeaturedAppRight_Fetch
       pure $ if isFeaturedAppRightSuspended right
         then None
         else Some provider
