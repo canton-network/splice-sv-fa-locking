@@ -242,6 +242,10 @@ object ValidatorStore {
         },
         mkFilter(amuletCodegen.FeaturedAppRight.COMPANION)(co =>
           co.payload.dso == dso && co.payload.provider == validator &&
+            // The validator party witnesses the creation of its own right when self-granting via
+            // WalletAppInstall_FeaturedAppRights_SelfGrant, but is not a stakeholder if
+            // providerIsObserver is Some False. Ingesting a matching contract the store party is
+            // not a stakeholder of crashes the store, so such rights must be excluded.
             FeaturedAppRightUtil.providerIsObserver(co.payload)
         ) { contract =>
           ValidatorAcsStoreRowData(
