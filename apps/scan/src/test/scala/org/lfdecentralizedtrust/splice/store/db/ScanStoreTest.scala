@@ -11,7 +11,7 @@ import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.*
-import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.tracing.{NoReportingTracerProvider, TraceContext}
 import com.digitalasset.canton.util.MonadUtil
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
@@ -46,6 +46,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   round as roundCodegen,
 }
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
+import org.lfdecentralizedtrust.splice.scan.admin.http.HttpTokenStandardTransferInstructionHandler
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanStore, DbScanStoreMetrics, ScanTables}
 import org.lfdecentralizedtrust.splice.scan.store.*
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractState.Assigned
@@ -56,6 +57,7 @@ import org.lfdecentralizedtrust.splice.util.SpliceUtil.damlDecimal
 import org.lfdecentralizedtrust.splice.util.*
 
 import io.circe.{Json, yaml}
+import io.grpc.{Status, StatusRuntimeException}
 import io.circe.syntax.*
 import java.nio.file.{Files, Paths}
 import java.time.Instant
@@ -63,6 +65,7 @@ import java.time.temporal.ChronoUnit
 import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
+import scala.util.{Failure, Success}
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
@@ -73,6 +76,7 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
   UpdateHistoryInitAtLatestPrunedOffset,
 }
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
+import org.lfdecentralizedtrust.tokenstandard.transferinstruction.v1
 
 abstract class ScanStoreTest
     extends StoreTestBase
@@ -418,6 +422,96 @@ abstract class ScanStoreTest
           )
         } yield {
           listByKey(store, keyOf(locks(0)), 2) shouldBe Seq(locks(1), locks(2)).map(_.contractId)
+        }
+      }
+    }
+
+    "UnlockProposal accept context" should {
+      val owner = userParty(1)
+      val controller = userParty(2)
+      val unlockControllers = Some(Seq(Seq(controller)))
+
+      // A custom unlock controller, not the lock owner, proposes the unlock,
+      // so accepting it needs the owner's LockedAmulet disclosed
+      def proposeUnlockAsController(ingestLockedAmulet: Boolean) = {
+        val locked = lockedAmulet(owner, BigDecimal(10), 1, BigDecimal(0))
+        val lock = governanceLock(
+          owner,
+          1,
+          unlockControllers = unlockControllers,
+          lockedAmuletCid = locked.contractId,
+        )
+        val proposal = unlockProposal(
+          owner,
+          1,
+          Instant.EPOCH,
+          NonEmptyList.one(controller),
+          time(2).toInstant,
+          fullSpec = fullLockSpecification(
+            new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+            unlockControllers = unlockControllers,
+          ).fullLockSpecificationValue,
+        )
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(amuletRules())(store.multiDomainAcsStore)
+          _ <- MonadUtil.sequentialTraverse((0L to 2L).toList)(round =>
+            dummyDomain.create(openMiningRound(dsoParty, round, 1.0, opensAt = Instant.EPOCH))(
+              store.multiDomainAcsStore
+            )
+          )
+          _ <-
+            if (ingestLockedAmulet)
+              dummyDomain.create(locked)(store.multiDomainAcsStore).map(_ => ())
+            else Future.unit
+          _ <- dummyDomain.create(lock, createdEventSignatories = Seq(dsoParty, owner))(
+            store.multiDomainAcsStore
+          )
+          _ <- dummyDomain.create(proposal)(store.multiDomainAcsStore)
+          handler = new HttpTokenStandardTransferInstructionHandler(
+            store,
+            ChoiceContextContractFetcher.createStoreWithLedgerFallback(
+              ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig(
+                enabled = false
+              ),
+              store,
+              mockLedgerConnection(),
+              clock,
+              loggerFactory,
+            ),
+            clock,
+            loggerFactory,
+          )(parallelExecutionContext, NoReportingTracerProvider.tracer)
+          result <- handler
+            .getTransferInstructionAcceptContext(
+              v1.Resource.GetTransferInstructionAcceptContextResponse
+            )(proposal.contractId.contractId, v1.definitions.GetChoiceContextRequest())(
+              traceContext
+            )
+            .transform(Success(_))
+        } yield (result, lock, locked)
+      }
+
+      "disclose the owner's LockedAmulet, but not the lock" in {
+        proposeUnlockAsController(ingestLockedAmulet = true).map { case (result, lock, locked) =>
+          inside(result) {
+            case Success(v1.Resource.GetTransferInstructionAcceptContextResponseOK(context)) =>
+              val disclosed = context.disclosedContracts.map(_.contractId)
+              disclosed should contain(locked.contractId.contractId)
+              disclosed should not contain lock.contractId.contractId
+          }
+        }
+      }
+
+      "fail if the owner's LockedAmulet is not found" in {
+        proposeUnlockAsController(ingestLockedAmulet = false).map { case (result, lock, locked) =>
+          inside(result) { case Failure(e: StatusRuntimeException) =>
+            e.getStatus.getCode shouldBe Status.Code.NOT_FOUND
+            e.getStatus.getDescription should include(
+              s"LockedAmulet '${locked.contractId.contractId}' of GovernanceLock " +
+                s"'${lock.contractId.contractId}' not found"
+            )
+          }
         }
       }
     }

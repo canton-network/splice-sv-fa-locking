@@ -544,6 +544,7 @@ abstract class StoreTestBase
       unlockControllers: Option[Seq[Seq[PartyId]]] = None,
       substitutionControllers: Option[Seq[Seq[PartyId]]] = None,
       vestingControllers: Option[Seq[Seq[PartyId]]] = None,
+      lockedAmuletCid: LockedAmulet.ContractId = new LockedAmulet.ContractId(nextCid()),
   ): Contract[
     governancelockCodegen.GovernanceLock.ContractId,
     governancelockCodegen.GovernanceLock,
@@ -555,7 +556,7 @@ abstract class StoreTestBase
         dso.toProtoPrimitive,
         owner.toProtoPrimitive,
         amount.bigDecimal,
-        new LockedAmulet.ContractId(nextCid()),
+        lockedAmuletCid,
         vestingEndTime match {
           case Some(endTime) =>
             vestingLockSpecification(kind, endTime, vestingPeriod, vestingControllers)
