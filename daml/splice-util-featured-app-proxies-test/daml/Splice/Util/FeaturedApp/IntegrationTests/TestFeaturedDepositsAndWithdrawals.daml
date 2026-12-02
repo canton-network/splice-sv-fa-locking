@@ -60,7 +60,7 @@ setupTest = do
 
   -- Setup a featured exchange party
   exchangeParty <- allocatePartyExact "exchangeParty"
-  featuredAppRightCid <- AmuletRegistry.featureApp'' registry exchangeParty None None
+  featuredAppRightCid <- AmuletRegistry.featureApp registry exchangeParty
 
   -- retrieve the create-event blob for the featured app right that the treasuryParty needs to pass in
   appRightD <- queryDisclosure' @Splice.Amulet.FeaturedAppRight exchangeParty featuredAppRightCid

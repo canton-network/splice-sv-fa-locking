@@ -864,7 +864,6 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
               Optional.empty(),
               Optional.empty(),
               opsList(opsParties),
-              Optional.of(false),
             )
           )
         )

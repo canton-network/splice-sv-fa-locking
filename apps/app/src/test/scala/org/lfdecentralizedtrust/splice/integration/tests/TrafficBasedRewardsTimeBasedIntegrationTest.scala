@@ -806,7 +806,6 @@ abstract class TrafficBasedRewardsTimeBasedIntegrationTestBase
           java.util.Optional.of(weight.bigDecimal),
           java.util.Optional.of(kind),
           opsPartiesArg,
-          java.util.Optional.of(false),
         )
       )
     )

@@ -394,7 +394,7 @@ setupWalletProvider : AmuletRegistry.AmuletRegistry -> Text -> Optional [Party] 
 setupWalletProvider registry name optAllowList = do
   -- Setup a wallet provider that is featured
   walletProvider <- allocatePartyExact name
-  featuredAppRightCid <- AmuletRegistry.featureApp'' registry walletProvider None None
+  featuredAppRightCid <- AmuletRegistry.featureApp registry walletProvider
   -- Setup the wallet provider's token standard proxy
   proxyCid <- submit walletProvider $ createCmd WalletUserProxy with
     provider = walletProvider

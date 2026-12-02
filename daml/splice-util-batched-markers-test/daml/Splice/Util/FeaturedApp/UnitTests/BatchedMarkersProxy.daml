@@ -16,7 +16,7 @@ test = script do
 
   provider <- allocateParty "provider"
   beneficiary <- allocateParty "beneficiary"
-  featuredAppRightCid <- AmuletRegistry.featureApp'' registry provider None None
+  featuredAppRightCid <- AmuletRegistry.featureApp registry provider
 
   markerProxy <- submit provider $ createCmd BatchedMarkersProxy with
     provider

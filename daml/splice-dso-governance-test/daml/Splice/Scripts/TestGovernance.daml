@@ -41,7 +41,7 @@ arcGrantFeaturedAppRight : Party -> (DsoRules_GrantFeaturedAppRight -> DsoRules_
 arcGrantFeaturedAppRight provider f =
   ARC_DsoRules with
     dsoAction = SRARC_GrantFeaturedAppRight $ f DsoRules_GrantFeaturedAppRight with
-      provider; activityWeight = None; appKind = None; opsParties = None; providerIsObserver = Some False
+      provider; activityWeight = None; appKind = None; opsParties = None
 
 grantFeaturedAppRight : AmuletApp -> Party -> Script (ContractId FeaturedAppRight, FeaturedAppRight)
 grantFeaturedAppRight app provider = do
@@ -112,7 +112,7 @@ testVoteRequestAcceptanceWithoutEffectivity = do
     appKind = None
     opsParties = None
     underlockPermanentAt = None
-    providerIsObserver = Some False
+    providerIsObserver = None
 
   -- the request has been archived
   [] <- query @VoteRequest dso
@@ -211,7 +211,7 @@ testVoteRequestAcceptanceWithEffectivity = do
     appKind = None
     opsParties = None
     underlockPermanentAt = None
-    providerIsObserver = Some False
+    providerIsObserver = None
 
   -- the request has been archived
   [] <- query @VoteRequest dso
@@ -233,7 +233,7 @@ testVoteRequestAcceptanceWithEffectivity = do
     appKind = None
     opsParties = None
     underlockPermanentAt = None
-    providerIsObserver = Some False
+    providerIsObserver = None
 
   -- let's test updating the right back to the default
   initiateAndAcceptVote app [sv1, sv2, sv3, sv4] $
@@ -252,7 +252,7 @@ testVoteRequestAcceptanceWithEffectivity = do
     appKind = None
     opsParties = None
     underlockPermanentAt = None
-    providerIsObserver = Some False
+    providerIsObserver = None
 
   -- we can remove the granted right using a vote request, provided enough parties answer in time
   -- This uses early closure of the vote request, which is only possible if a super-majority of svs have voted
@@ -1372,7 +1372,7 @@ testGrantFeaturedAppRightWithConfig = do
     appKind = Some FAK_AssetMoving
     opsParties = Some [ops]
     underlockPermanentAt = None
-    providerIsObserver = Some False
+    providerIsObserver = None
   getFeaturedAppConfig right === FeaturedAppConfig with
     appKind = Some FAK_AssetMoving
     activityWeight = Some 2.0
@@ -1562,10 +1562,39 @@ testMergeFeaturedAppRights = do
     ([rightCid], _) <- createAndMergeRights' [baseRight]
     mergeCommands [rightCid, rightCid]
 
-testHideFeaturedAppRightFromProvider : Script ()
-testHideFeaturedAppRightFromProvider = do
-  (_, dso, (sv1, _, _, _)) <- initMainNet
-  [(dsoRulesCid, _)] <- query @DsoRules dso
+-- | Set the `cip-127/hide-featured-app-right-from-provider` switch-over time.
+setHideFeaturedAppRightFromProviderSwitchOverTime : AmuletApp -> Time -> Script ()
+setHideFeaturedAppRightFromProviderSwitchOverTime app switchOverTime = do
+  [(_, dsoRules)] <- query @DsoRules app.dso
+  confirmAndExecutionAction app $ ARC_DsoRules with
+    dsoAction = SRARC_SetConfig DsoRules_SetConfig with
+      newConfig = dsoRules.config with
+        svOperationsSwitchOverTimes = Some (TextMap.fromList [(hideFeaturedAppRightFromProviderSwitchOverKey, switchOverTime)])
+      baseConfig = Some dsoRules.config
+
+testGrantFeaturedAppRightProviderIsObserver : Script ()
+testGrantFeaturedAppRightProviderIsObserver = do
+  (app, _, _) <- initMainNet
+  now <- getTime
+  setHideFeaturedAppRightFromProviderSwitchOverTime app (addRelTime now (days 1))
+
+  -- Before the switch-over, the provider is an observer of a granted right
+  providerBefore <- allocateParty "providerBefore"
+  (rightCidBefore, rightBefore) <- grantFeaturedAppRight app providerBefore
+  rightBefore.providerIsObserver === None
+  Some _ <- queryContractId providerBefore rightCidBefore
+
+  -- After the switch-over, the provider is not an observer of a granted right
+  passTime (days 1)
+  providerAfter <- allocateParty "providerAfter"
+  (rightCidAfter, rightAfter) <- grantFeaturedAppRight app providerAfter
+  rightAfter.providerIsObserver === Some False
+  None <- queryContractId providerAfter rightCidAfter
+  pure ()
+
+testSyncFeaturedAppRightsProviderIsObserver : Script ()
+testSyncFeaturedAppRightsProviderIsObserver = do
+  (app, dso, (sv1, _, _, _)) <- initMainNet
   provider <- allocateParty "provider"
   nonSv <- allocateParty "nonSv"
 
@@ -1579,26 +1608,44 @@ testHideFeaturedAppRightFromProvider = do
       underlockPermanentAt = None
       providerIsObserver = None
 
-    hide featuredAppRightCid = exerciseCmd dsoRulesCid DsoRules_HideFeaturedAppRightFromProvider with
-      featuredAppRightCid; sv = sv1
+    sync featuredAppRightCids = do
+      [(dsoRulesCid, _)] <- query @DsoRules dso
+      DsoRules_SyncFeaturedAppRightsProviderIsObserverResult{featuredAppRightCids} <-
+        submit (actAs sv1 <> readAs dso) $ exerciseCmd dsoRulesCid DsoRules_SyncFeaturedAppRightsProviderIsObserver with
+          featuredAppRightCids; sv = sv1
+      pure featuredAppRightCids
 
-  -- A right that the provider observes is hidden from the provider, and its other fields are kept
-  forA_ [None, Some True] \providerIsObserver -> do
-    rightCid <- submit dso $ createCmd baseRight with providerIsObserver
-    DsoRules_HideFeaturedAppRightFromProviderResult{featuredAppRightCid} <-
-      submit (actAs sv1 <> readAs dso) $ hide rightCid
-    None <- queryContractId dso rightCid
-    Some hidden <- queryContractId dso featuredAppRightCid
-    hidden === baseRight with providerIsObserver = Some False
-    None <- queryContractId provider featuredAppRightCid
-    submit dso $ archiveCmd featuredAppRightCid
+    -- Sync one right per `providerIsObserver` value, and check that each one ends up with `expected`
+    checkSync expected = do
+      let values = [None, Some True, Some False]
+      rightCids <- forA values \providerIsObserver -> submit dso $ createCmd baseRight with providerIsObserver
+      -- Duplicate contract IDs are ignored
+      syncedCids <- sync (rightCids <> rightCids)
+      length syncedCids === length values
+      forA_ (zip3 values rightCids syncedCids) \(providerIsObserver, rightCid, syncedCid) -> do
+        -- A right that already has the expected value is kept as is, and the other fields are kept
+        (syncedCid == rightCid) === (providerIsObserver == expected)
+        Some synced <- queryContractId dso syncedCid
+        synced === baseRight with providerIsObserver = expected
+        providerView <- queryContractId provider syncedCid
+        (providerView /= None) === (expected /= Some False)
+        submit dso $ archiveCmd syncedCid
 
-  -- A right that is already hidden from the provider is rejected
-  hiddenCid <- submit dso $ createCmd baseRight with providerIsObserver = Some False
-  submitMustFail'' (expectMessageContains "providerIsObserver") (actAs sv1 <> readAs dso) $ hide hiddenCid
+  -- Without a switch-over time, rights are set to the default
+  checkSync None
 
-  -- Only an SV can hide a right
+  -- Before the switch-over, rights are set to the default
+  now <- getTime
+  setHideFeaturedAppRightFromProviderSwitchOverTime app (addRelTime now (days 1))
+  checkSync None
+
+  -- After the switch-over, rights are hidden from the provider
+  passTime (days 1)
+  checkSync (Some False)
+
+  -- Only an SV can sync rights
   rightCid <- submit dso $ createCmd baseRight
+  [(dsoRulesCid, _)] <- query @DsoRules dso
   submitMustFail (actAs nonSv <> readAs dso) $
-    exerciseCmd dsoRulesCid DsoRules_HideFeaturedAppRightFromProvider with
-      featuredAppRightCid = rightCid; sv = nonSv
+    exerciseCmd dsoRulesCid DsoRules_SyncFeaturedAppRightsProviderIsObserver with
+      featuredAppRightCids = [rightCid]; sv = nonSv

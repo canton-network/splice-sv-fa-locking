@@ -154,8 +154,6 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
                 activityWeight: activityWeightToOptional(formValues.activityWeight),
                 appKind: appKindToOptional(formValues.appKind),
                 opsParties: opsPartiesToOptional(formValues.opsParties),
-                // Automation sets this to `false` if the provider vets a version that supports it
-                providerIsObserver: null,
               },
             },
           },

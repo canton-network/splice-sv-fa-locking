@@ -13,6 +13,7 @@ import DA.List as List hiding (all)
 import DA.Optional (isNone, fromSome, fromOptional, isSome)
 import qualified DA.Map as Map
 import DA.TextMap (TextMap)
+import qualified DA.TextMap as TextMap
 import qualified DA.Set as Set
 import qualified DA.Text as T
 import DA.Time
@@ -260,8 +261,8 @@ data DsoRules_MergeFeaturedAppRightsResult = DsoRules_MergeFeaturedAppRightsResu
     featuredAppRight : Optional (ContractId FeaturedAppRight)
   deriving (Show, Serializable)
 
-data DsoRules_HideFeaturedAppRightFromProviderResult = DsoRules_HideFeaturedAppRightFromProviderResult with
-    featuredAppRightCid : ContractId FeaturedAppRight
+data DsoRules_SyncFeaturedAppRightsProviderIsObserverResult = DsoRules_SyncFeaturedAppRightsProviderIsObserverResult with
+    featuredAppRightCids : [ContractId FeaturedAppRight]
   deriving (Show, Serializable)
 
 data DsoRules_CreateFeaturedAppConfigUpdateInstructionResult = DsoRules_CreateFeaturedAppConfigUpdateInstructionResult with
@@ -647,6 +648,24 @@ data DsoRulesConfig = DsoRulesConfig with
 -- | Read the `voteCooldownTime` from the `DsoRulesConfig` with a default value of 1 minute.
 getVoteCooldownTime : DsoRulesConfig -> RelTime
 getVoteCooldownTime config = fromOptional (minutes 1) config.voteCooldownTime
+
+-- | Key of the `svOperationsSwitchOverTimes` entry after which featured app rights are hidden from their provider.
+hideFeaturedAppRightFromProviderSwitchOverKey : Text
+hideFeaturedAppRightFromProviderSwitchOverKey = "cip-127/hide-featured-app-right-from-provider"
+
+-- | Whether the switch-over for `key` configured in the `DsoRulesConfig` happened at or before `now`.
+hasSwitchedOverAsOf : DsoRulesConfig -> Text -> Time -> Bool
+hasSwitchedOverAsOf config key now =
+  case config.svOperationsSwitchOverTimes >>= TextMap.lookup key of
+    None -> False
+    Some switchOverTime -> now >= switchOverTime
+
+-- | The `providerIsObserver` value of featured app rights based on the switch over time.
+featuredAppRightProviderIsObserverTarget : DsoRulesConfig -> Update (Optional Bool)
+featuredAppRightProviderIsObserverTarget config = do
+  now <- getTime
+  let switchedOver = hasSwitchedOverAsOf config hideFeaturedAppRightFromProviderSwitchOverKey now
+  pure $ if switchedOver then Some False else None
 
 
 data SynchronizerUpgradeSchedule = SynchronizerUpgradeSchedule with
@@ -1198,9 +1217,9 @@ template DsoRules with
         activityWeight : Optional Decimal
         appKind : Optional FeaturedAppKind
         opsParties : Optional [Party]
-        providerIsObserver : Optional Bool
       controller dso
       do
+        providerIsObserver <- featuredAppRightProviderIsObserverTarget config
         featuredAppRight <- create FeaturedAppRight with
           dso
           provider
@@ -1231,18 +1250,25 @@ template DsoRules with
         result <- exercise rightCid update
         return DsoRules_UpdateFeaturedAppRightResult with result
 
-    nonconsuming choice DsoRules_HideFeaturedAppRightFromProvider : DsoRules_HideFeaturedAppRightFromProviderResult
-      -- ^ Recreate a featured app right with `providerIsObserver = Some False`, so that the provider is no longer an observer of it.
+    nonconsuming choice DsoRules_SyncFeaturedAppRightsProviderIsObserver : DsoRules_SyncFeaturedAppRightsProviderIsObserverResult
+      -- ^ Recreate the given featured app rights whose `providerIsObserver` differs from the value set by
+      -- the `cip-127/hide-featured-app-right-from-provider` switch-over: `Some False` once the switch-over
+      -- happened, `None` before. Rights that already have that value are kept as is.
       with
-        featuredAppRightCid : ContractId FeaturedAppRight
+        featuredAppRightCids : [ContractId FeaturedAppRight]
         sv : Party
       controller sv
       do
         void $ getAndValidateSvParty this (Some sv)
-        right <- fetchAndArchive (ForDso with dso) featuredAppRightCid
-        TSU.requireMatchExpected ("providerIsObserver", fromOptional defaultProviderIsObserver right.providerIsObserver) True
-        featuredAppRightCid <- create right with providerIsObserver = Some False
-        pure DsoRules_HideFeaturedAppRightFromProviderResult with featuredAppRightCid
+        targetProviderIsObserver <- featuredAppRightProviderIsObserverTarget config
+        featuredAppRightCids <- forA (dedup featuredAppRightCids) \rightCid -> do
+          right <- fetchChecked (ForDso with dso) rightCid
+          if right.providerIsObserver == targetProviderIsObserver
+            then pure rightCid
+            else do
+              potentiallyUnsafeArchive rightCid
+              create right with providerIsObserver = targetProviderIsObserver
+        pure DsoRules_SyncFeaturedAppRightsProviderIsObserverResult with featuredAppRightCids
 
     nonconsuming choice DsoRules_MergeFeaturedAppRights : DsoRules_MergeFeaturedAppRightsResult
       with

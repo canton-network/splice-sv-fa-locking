@@ -148,7 +148,7 @@ testMultiRegistryAirdrop = do
 setupWalletOperator : AmuletRegistry.AmuletRegistry -> Text -> Script (Party, FeaturedAppRightCall)
 setupWalletOperator registry operatorName = do
   operator <- allocatePartyExact operatorName
-  featuredAppRightCid <- AmuletRegistry.featureApp'' registry operator None None
+  featuredAppRightCid <- AmuletRegistry.featureApp registry operator
   void $ submit operator $ createCmd BatchMergeUtility with operator
   let featuredAppRight = FeaturedAppRightCall with
         appRightCid = toInterfaceContractId featuredAppRightCid
