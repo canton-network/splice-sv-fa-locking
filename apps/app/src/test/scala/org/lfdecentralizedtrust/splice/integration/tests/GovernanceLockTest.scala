@@ -27,10 +27,6 @@ trait GovernanceLockTest extends TokenStandardTest {
   // Same as `defaultGovernanceLockMinimumLockAmount` in Daml.
   protected val minimumLockAmount = BigDecimal(10000.0)
 
-  private val lockStatusMemoKey = "lock-status"
-  private val lockVestingDurationMemoKey = "lock-vesting-duration-micros"
-  private val lockVestingEndTimeMemoKey = "lock-vesting-end-time-micros"
-
   private def durationToRelTime(d: Duration): RelTime =
     new RelTime(TimeUnit.NANOSECONDS.toMicros(d.toNanos))
 
@@ -39,22 +35,15 @@ trait GovernanceLockTest extends TokenStandardTest {
   private def formatInstant(i: Instant): String =
     DateTimeFormatter.ISO_INSTANT.format(i.truncatedTo(ChronoUnit.MICROS))
 
-  sealed abstract class LockKind(val kind: String)
-  case object SuperValidatorLock extends LockKind("sv-lock")
-  case object ProvisionalFeaturedAppLock extends LockKind("provisional-fa-lock")
-
-  sealed abstract class LockStatus(val status: String)
-  case object Locked extends LockStatus("locked")
-  case object Vesting extends LockStatus("vesting")
-
   sealed abstract class LockRequest[A](
       val request: String,
       val memoEntries: A => List[(String, String)],
   )
-  case object CreateLock extends LockRequest[Unit]("create-lock", _ => Nil)
+  case object CreateLock
+      extends LockRequest[Unit](GovernanceLockUtil.Memo.createLockRequest, _ => Nil)
   case object UnlockAndStartVesting
       extends LockRequest[(BigDecimal, Instant)](
-        "unlock-and-start-vesting",
+        GovernanceLockUtil.Memo.unlockRequest,
         { case (unlockAmount, vestingStartTime) =>
           List(
             "unlock-amount" -> unlockAmount.toString,
@@ -64,44 +53,54 @@ trait GovernanceLockTest extends TokenStandardTest {
       )
   case object WithdrawVestedFunds
       extends LockRequest[(Instant, RelTime, Instant)](
-        "withdraw-vested-funds",
+        GovernanceLockUtil.Memo.withdrawRequest,
         { case (vestedUntilTime, vestingPeriod, vestingEndTime) =>
           List(
             "vested-until-time" -> formatInstant(vestedUntilTime),
-            lockVestingDurationMemoKey -> vestingPeriod.microseconds.toString,
-            lockVestingEndTimeMemoKey -> instantToMicros(vestingEndTime).toString,
+            GovernanceLockUtil.Memo.vestingDurationKey -> vestingPeriod.microseconds.toString,
+            GovernanceLockUtil.Memo.vestingEndTimeKey -> instantToMicros(vestingEndTime).toString,
           )
         },
       )
 
-  type SubstituteLockData = (LockStatus, PartyId, Option[RelTime], Option[Instant])
+  type SubstituteLockData =
+    (GovernanceLockUtil.LockStatus, PartyId, Option[RelTime], Option[Instant])
 
   case object SubstituteLock
       extends LockRequest[SubstituteLockData](
-        "substitute-lock",
+        GovernanceLockUtil.Memo.substituteRequest,
         { case (lockStatus, targetLockOwner, vestingPeriod, vestingEndTime) =>
           List(
-            lockStatusMemoKey -> lockStatus.status,
+            GovernanceLockUtil.Memo.lockStatusKey -> lockStatus.status,
             "target-lock-owner" -> targetLockOwner.toProtoPrimitive,
           ) ++
-            vestingPeriod.map(t => (lockVestingDurationMemoKey, t.microseconds.toString)) ++
-            vestingEndTime.map(t => (lockVestingEndTimeMemoKey, instantToMicros(t).toString))
+            vestingPeriod.map(t =>
+              (GovernanceLockUtil.Memo.vestingDurationKey, t.microseconds.toString)
+            ) ++
+            vestingEndTime.map(t =>
+              (GovernanceLockUtil.Memo.vestingEndTimeKey, instantToMicros(t).toString)
+            )
         },
       )
 
-  type TransferLockData = (LockStatus, PartyId, BigDecimal, Option[RelTime], Option[Instant])
+  type TransferLockData =
+    (GovernanceLockUtil.LockStatus, PartyId, BigDecimal, Option[RelTime], Option[Instant])
 
   case object TransferLock
       extends LockRequest[TransferLockData](
-        "transfer-lock",
+        GovernanceLockUtil.Memo.transferRequest,
         { case (lockStatus, newLockOwner, transferAmount, vestingPeriod, vestingEndTime) =>
           List(
-            lockStatusMemoKey -> lockStatus.status,
+            GovernanceLockUtil.Memo.lockStatusKey -> lockStatus.status,
             "new-lock-owner" -> newLockOwner.toProtoPrimitive,
             "transfer-amount" -> transferAmount.toString,
           ) ++
-            vestingPeriod.map(t => (lockVestingDurationMemoKey, t.microseconds.toString)) ++
-            vestingEndTime.map(t => (lockVestingEndTimeMemoKey, instantToMicros(t).toString))
+            vestingPeriod.map(t =>
+              (GovernanceLockUtil.Memo.vestingDurationKey, t.microseconds.toString)
+            ) ++
+            vestingEndTime.map(t =>
+              (GovernanceLockUtil.Memo.vestingEndTimeKey, instantToMicros(t).toString)
+            )
         },
       )
 
@@ -109,13 +108,13 @@ trait GovernanceLockTest extends TokenStandardTest {
     lockMemoPrefix + entries.map { case (k, v) => s"$k=$v" }.mkString("&")
 
   private def commonLockMemoEntries(
-      lockKind: LockKind,
+      lockKind: GovernanceLockUtil.LockKind,
       lockSubject: String,
   ): List[(String, String)] = List("lock-kind" -> lockKind.kind, "lock-subject" -> lockSubject)
 
   def makeInputLockMemo[A](
       lockRequest: LockRequest[A],
-      lockKind: LockKind,
+      lockKind: GovernanceLockUtil.LockKind,
       lockSubject: String,
   )(data: A): String =
     makeLockMemo(
@@ -125,33 +124,29 @@ trait GovernanceLockTest extends TokenStandardTest {
     )
 
   def makeOutputLockMemo(
-      lockKind: LockKind,
+      lockKind: GovernanceLockUtil.LockKind,
       lockSubject: String,
-      lockStatus: LockStatus,
+      lockStatus: GovernanceLockUtil.LockStatus,
   ): String =
     makeLockMemo(
       commonLockMemoEntries(lockKind, lockSubject) ++
-        Map(lockStatusMemoKey -> lockStatus.status)
+        Map(GovernanceLockUtil.Memo.lockStatusKey -> lockStatus.status)
     )
 
   /** The memo of a pending transfer of a lock that is not vesting */
-  def makeAcceptTransferLockMemo(lockKind: LockKind, lockSubject: String): String =
+  def makeAcceptTransferLockMemo(
+      lockKind: GovernanceLockUtil.LockKind,
+      lockSubject: String,
+  ): String =
     makeLockMemo(
       List("request" -> "accept-to-transfer-lock") ++
         commonLockMemoEntries(lockKind, lockSubject) ++
-        Map(lockStatusMemoKey -> Locked.status)
+        Map(GovernanceLockUtil.Memo.lockStatusKey -> GovernanceLockUtil.LockStatus.Locked.status)
     )
 
   // Using a Map so order doesn't matter when comparing below
   private def extractLockMemoEntries(memo: String): Map[String, String] =
-    memo
-      .stripPrefix(lockMemoPrefix)
-      .split("&")
-      .flatMap(_.split("=", 2) match {
-        case Array(k, v) => Some((k, v))
-        case _ => None
-      })
-      .toMap
+    GovernanceLockUtil.Memo.parseFields(memo).getOrElse(Map.empty)
 
   def isVestingLock(lock: gl.GovernanceLock): Boolean =
     GovernanceLockUtil.getVestingLockSpecification(lock).isDefined
@@ -280,7 +275,7 @@ trait GovernanceLockTest extends TokenStandardTest {
     final def createGovernanceLock(
         participant: ParticipantClientReference,
         owner: RichPartyId,
-        lockKind: LockKind,
+        lockKind: GovernanceLockUtil.LockKind,
         lockSubject: String,
         amount: BigDecimal,
     )(implicit env: SpliceTestConsoleEnvironment): CId = {
@@ -309,7 +304,7 @@ trait GovernanceLockTest extends TokenStandardTest {
     final def unlockGovernanceLock(
         participant: ParticipantClientReference,
         owner: RichPartyId,
-        lockKind: LockKind,
+        lockKind: GovernanceLockUtil.LockKind,
         lockSubject: String,
         unlockAmount: BigDecimal,
         vestingStartTime: Instant,
@@ -339,7 +334,7 @@ trait GovernanceLockTest extends TokenStandardTest {
     final def withdrawVestingLock(
         participant: ParticipantClientReference,
         owner: RichPartyId,
-        lockKind: LockKind,
+        lockKind: GovernanceLockUtil.LockKind,
         lockSubject: String,
         vestingLock: gl.GovernanceLock,
         vestedUntilTime: Instant,
@@ -367,7 +362,7 @@ trait GovernanceLockTest extends TokenStandardTest {
       final def apply(
           participant: ParticipantClientReference,
           owner: RichPartyId,
-          lockKind: LockKind,
+          lockKind: GovernanceLockUtil.LockKind,
           lockSubject: String,
           substitutionAmount: BigDecimal,
       )(implicit env: SpliceTestConsoleEnvironment): CId = {
@@ -392,19 +387,31 @@ trait GovernanceLockTest extends TokenStandardTest {
 
     /** Propose a substitution of a GovernanceLock */
     def substituteGovernanceLock(lock: gl.GovernanceLock) =
-      new SubstituteLock((Locked, PartyId.tryFromProtoPrimitive(lock.owner), None, None))
+      new SubstituteLock(
+        (
+          GovernanceLockUtil.LockStatus.Locked,
+          PartyId.tryFromProtoPrimitive(lock.owner),
+          None,
+          None,
+        )
+      )
 
     /** Propose a substitution of a vesting GovernanceLock with the given attributes */
     def substituteVestingLock(owner: PartyId, vestingPeriod: Duration, vestingEndTime: Instant) =
       new SubstituteLock(
-        (Vesting, owner, Some(durationToRelTime(vestingPeriod)), Some(vestingEndTime))
+        (
+          GovernanceLockUtil.LockStatus.Vesting,
+          owner,
+          Some(durationToRelTime(vestingPeriod)),
+          Some(vestingEndTime),
+        )
       )
 
     /** Propose a substitution of a vesting GovernanceLock */
     def substituteVestingLock(lock: gl.GovernanceLock) =
       new SubstituteLock(
         (
-          Vesting,
+          GovernanceLockUtil.LockStatus.Vesting,
           PartyId.tryFromProtoPrimitive(lock.owner),
           Some(vestingLockSpecification(lock).vestingPeriod),
           Some(vestingLockSpecification(lock).endTime),
@@ -415,7 +422,7 @@ trait GovernanceLockTest extends TokenStandardTest {
       final def apply(
           participant: ParticipantClientReference,
           owner: RichPartyId,
-          lockKind: LockKind,
+          lockKind: GovernanceLockUtil.LockKind,
           lockSubject: String,
           newLockOwner: PartyId,
           transferAmount: BigDecimal,
@@ -442,14 +449,14 @@ trait GovernanceLockTest extends TokenStandardTest {
     /** Propose a transfer of a GovernanceLock */
     final def transferGovernanceLock =
       new TransferLock((newLockOwner, transferAmount) =>
-        (Locked, newLockOwner, transferAmount, None, None)
+        (GovernanceLockUtil.LockStatus.Locked, newLockOwner, transferAmount, None, None)
       )
 
     /** Propose a transfer of a vesting GovernanceLock */
     final def transferVestingLock(vestingPeriod: Duration, vestingEndTime: Instant) =
       new TransferLock((newLockOwner, transferAmount) =>
         (
-          Vesting,
+          GovernanceLockUtil.LockStatus.Vesting,
           newLockOwner,
           transferAmount,
           Some(durationToRelTime(vestingPeriod)),
@@ -463,7 +470,7 @@ trait GovernanceLockTest extends TokenStandardTest {
     final def transferVestingLock(lock: gl.GovernanceLock) =
       new TransferLock((newLockOwner, transferAmount) =>
         (
-          Vesting,
+          GovernanceLockUtil.LockStatus.Vesting,
           newLockOwner,
           transferAmount,
           Some(vestingLockSpecification(lock).vestingPeriod),

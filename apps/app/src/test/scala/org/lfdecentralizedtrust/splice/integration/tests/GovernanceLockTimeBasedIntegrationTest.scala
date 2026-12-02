@@ -95,7 +95,7 @@ class GovernanceLockTimeBasedIntegrationTest
 
   private val lockAmount = BigDecimal(10000)
   private val expectedRemainingLockAmount = lockAmount / 4 * 3
-  private val lockKind = SuperValidatorLock
+  private val lockKind = GovernanceLockUtil.LockKind.SuperValidator
   private val lockSubject = "sv1"
 
   private def checkLockKind(kind: gl.GovernanceLockKind): Assertion =
@@ -203,7 +203,7 @@ class GovernanceLockTimeBasedIntegrationTest
         ops.transferValues.amount(view) shouldBe lockAmount
         compareLockMemo(
           ops.transferValues.meta(view).values.get(TokenStandardMetadata.reasonMetaKey),
-          makeOutputLockMemo(lockKind, lockSubject, Locked),
+          makeOutputLockMemo(lockKind, lockSubject, GovernanceLockUtil.LockStatus.Locked),
         )
       }
 
@@ -695,7 +695,7 @@ class GovernanceLockTimeBasedIntegrationTest
         compareLockMemo(
           entry.description,
           makeInputLockMemo(TransferLock, lockKind, lockSubject)(
-            (Locked, bobParty, lockTransferAmount, None, None)
+            (GovernanceLockUtil.LockStatus.Locked, bobParty, lockTransferAmount, None, None)
           ),
         )
       }
@@ -776,14 +776,14 @@ class GovernanceLockTimeBasedIntegrationTest
   // Demonstrates a race between the amulet owner expiring a locked amulet and
   // the expire vesting lock automation:
   //
-  // 1. One of several vesting locks with the same key expires.
+  // 1. A vesting lock with a pending transfer expires.
   // 2. Before the trigger archives that lock, the owner expires its
   //    locked amulet.
-  // 3. The owner proposes a lock transfer for the key.
-  // 4. The receiver tries to accept the transfer, but Scan can't build the
-  //    accept context: the expired lock is still active and points to the
-  //    archived locked amulet.
-  "lock transfer accept context fails if a source LockedAmulet is gone" in { implicit env =>
+  // 3. The receiver asks Scan for the accept context. The expired lock is still
+  //    active and points to the archived locked amulet, but Scan does not require
+  //    the locked amulet of an expired vesting lock, so it serves the context without it.
+  //    The transfer expires with its source vesting lock, so the accept cannot succeed anyway.
+  "lock transfer accept context omits a source LockedAmulet if it's gone" in { implicit env =>
     val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
     val bobParty = onboardWalletUser(bobWalletClient, bobValidatorBackend)
     val alice = RichPartyId.local(aliceParty)
@@ -845,15 +845,15 @@ class GovernanceLockTimeBasedIntegrationTest
       "alice releases the expired time-lock of the LockedAmulet",
       ownerExpireLock(aliceParty, vestingLock.lockedAmulet),
     )(
-      "Scan's accept context fails with the missing LockedAmulet and its lock",
-      _ =>
-        assertThrowsAndLogsCommandFailures(
-          sv1ScanBackend.getTransferInstructionAcceptContext(transferCid),
-          _.errorMessage should include(
-            s"LockedAmulet '${vestingLock.lockedAmulet.contractId}' of " +
-              s"GovernanceLock '${vestingLockCid.contractId}' not found"
-          ),
-        ),
+      "Scan's accept context discloses the lock, but not its archived LockedAmulet",
+      _ => {
+        val disclosed = sv1ScanBackend
+          .getTransferInstructionAcceptContext(transferCid)
+          .disclosedContracts
+          .map(_.getContractId)
+        disclosed should contain(vestingLockCid.contractId)
+        disclosed should not contain vestingLock.lockedAmulet.contractId
+      },
     )
   }
 
