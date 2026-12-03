@@ -27,6 +27,7 @@ class FeaturedAppUnderlockIntegrationTest
     with WalletTestUtil
     with GovernanceLockTest
     with FeaturedAppUnderlockTestUtil
+    with SvTestUtil
     with TriggerTestUtil {
 
   // The smallest amount a lock can have, so a single lock is enough to meet the threshold
@@ -142,12 +143,13 @@ class FeaturedAppUnderlockIntegrationTest
     }
   }
 
-  // TODO(canton-network/splice-sv-fa-locking#205): pause the trigger that
-  // expires underlock instructions here, once it exists.
-  "execute an expired instruction that has not been archived yet" in { implicit env =>
+  "execute an expired instruction if its provider has a right, else expire it" in { implicit env =>
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+    val unfeatured = allocateRandomSvParty("unfeatured")
     withStatusUpdateTriggerPaused {
       grantFeaturedAppRight(aliceWalletClient)
+      // The expiry trigger runs too, but skips alice's instruction as she has
+      // a right.
       actAndCheck(
         "the DSO party creates an underlock instruction for alice " +
           "that expired a minute ago",
@@ -158,6 +160,14 @@ class FeaturedAppUnderlockIntegrationTest
           underlockInstructionsFor(alice) shouldBe empty
           isSuspended(alice) shouldBe true
         },
+      )
+      actAndCheck(
+        "the DSO party creates an underlock instruction that expired a " +
+          "minute ago for a provider without a featured app right",
+        createUnderlockInstruction(unfeatured, Instant.now().minusSeconds(60)),
+      )(
+        "the instruction is archived",
+        _ => underlockInstructionsFor(unfeatured) shouldBe empty,
       )
     }
   }
