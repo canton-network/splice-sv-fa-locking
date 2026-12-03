@@ -37,6 +37,7 @@ import org.lfdecentralizedtrust.splice.scan.config.ScanAppBackendConfig
 import org.lfdecentralizedtrust.splice.scan.mediator.MediatorVerdictsClient
 import org.lfdecentralizedtrust.splice.scan.metrics.ScanMediatorVerdictIngestionMetrics
 import org.lfdecentralizedtrust.splice.scan.rewards.AppActivityComputation
+import org.lfdecentralizedtrust.splice.scan.store.ActivityRecordMetaStore
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanVerdictStore
 import org.lfdecentralizedtrust.splice.scan.ScanSynchronizerNode
 import org.lfdecentralizedtrust.splice.scan.sequencer.SequencerTrafficClient
@@ -56,11 +57,10 @@ object ScanVerdictIngestionService {
   def findMissingTrafficSummaries(
       verdictRecordTimes: Seq[CantonTimestamp],
       summaryTimes: Set[CantonTimestamp],
-      startedIngestingAtMicros: Option[Long],
-  ): Seq[CantonTimestamp] = startedIngestingAtMicros match {
+      startedIngestingAt: Option[CantonTimestamp],
+  ): Seq[CantonTimestamp] = startedIngestingAt match {
     case None => Seq.empty
-    case Some(startMicros) =>
-      val start = CantonTimestamp.ofEpochMicro(startMicros)
+    case Some(start) =>
       verdictRecordTimes
         .filter(_ >= start)
         .filterNot(summaryTimes.contains)
@@ -106,6 +106,7 @@ class ScanVerdictIngestionService(
     synchronizerNodes: LocalSynchronizerNodes[ScanSynchronizerNode],
     grpcClientMetrics: GrpcClientMetrics,
     store: DbScanVerdictStore,
+    activityRecordMetaStore: ActivityRecordMetaStore,
     migrationId: Long,
     synchronizerId: SynchronizerId,
     ingestionMetrics: ScanMediatorVerdictIngestionMetrics,
@@ -398,7 +399,7 @@ class ScanVerdictIngestionService(
       verdicts: Seq[v30.Verdict],
       summaryByTime: Map[CantonTimestamp, DbScanVerdictStore.TrafficSummaryT],
   )(implicit tc: TraceContext): Future[Unit] =
-    store.appActivityRecordStore.startedIngestingAt.map { startO =>
+    activityRecordMetaStore.startedIngestingAt.map { startO =>
       val missingTimes = ScanVerdictIngestionService.findMissingTrafficSummaries(
         verdicts.map(v => CantonTimestamp.tryFromProtoTimestamp(v.getRecordTime)),
         summaryByTime.keySet,
