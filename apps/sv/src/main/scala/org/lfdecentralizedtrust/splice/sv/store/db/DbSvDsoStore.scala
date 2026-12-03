@@ -2376,6 +2376,43 @@ class DbSvDsoStore private (
       }
     }
 
+  override def listExpiredFeaturedAppUnderlockInstructions: ListExpiredContracts[
+    FeaturedAppUnderlockInstruction.ContractId,
+    FeaturedAppUnderlockInstruction,
+  ] = (now, limit) =>
+    implicit tc =>
+      waitUntilAcsIngested {
+        for {
+          rows <- storage.query(
+            selectFromAcsTableWithState(
+              DsoTables.acsTableName,
+              acsStoreId,
+              domainMigrationId,
+              FeaturedAppUnderlockInstruction.COMPANION,
+              additionalWhere = sql"""
+                and acs.contract_expires_at < $now
+                and not exists (
+                  select 1
+                  from #${DsoTables.acsTableName} r
+                  where r.store_id = acs.store_id
+                    and r.migration_id = acs.migration_id
+                    and r.package_name = ${FeaturedAppRight.PACKAGE_NAME}
+                    and r.template_id_qualified_name = ${QualifiedName(
+                  FeaturedAppRight.TEMPLATE_ID_WITH_PACKAGE_ID
+                )}
+                    and r.featured_app_right_provider =
+                      acs.featured_app_right_provider
+                )
+              """,
+              orderLimit = sql"limit ${sqlLimit(limit)}",
+            ),
+            "listExpiredFeaturedAppUnderlockInstructions",
+          )
+        } yield rows.map(
+          assignedContractFromRow(FeaturedAppUnderlockInstruction.COMPANION)(_)
+        )
+      }
+
   override def listFeaturedAppUnderlockStatusChanges(
       config: FeaturedAppUnderlockConfig,
       provider: Option[PartyId],
