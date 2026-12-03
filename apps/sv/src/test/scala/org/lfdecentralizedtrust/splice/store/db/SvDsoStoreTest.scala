@@ -1,5 +1,6 @@
 package org.lfdecentralizedtrust.splice.store.db
 
+import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.daml.metrics.api.noop.NoOpMetricsFactory
 import com.digitalasset.canton.concurrent.FutureSupervisor
@@ -723,6 +724,109 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           governanceLockSubstitution(proposer, lockOwner, expiresAt, targetSpecification = spec),
         _.listExpiredGovernanceLockSubstitutions(_),
       )
+
+    }
+
+    "listExpiredUnlockProposals" should {
+
+      "return proposals past their expiresAt, and never those of another DSO" in {
+        val owner = userParty(1)
+        val dsoProposal =
+          unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(2).toInstant)
+        val laterDsoProposal =
+          unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(4).toInstant)
+        // The 'dso' party differs from the one 'mkStore()' uses below, so this
+        // proposal is never ingested and must not show up even past its expiry.
+        val otherDsoProposal = unlockProposal(
+          owner,
+          10,
+          Instant.EPOCH,
+          NonEmptyList.one(owner),
+          time(2).toInstant,
+          dso = userParty(4),
+        )
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(dsoProposal, laterDsoProposal, otherDsoProposal)
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
+        } yield {
+          def cidsAt(t: CantonTimestamp) = store
+            .listExpiredUnlockProposals(None)(t, PageLimit.tryCreate(10))(TraceContext.empty)
+            .futureValue
+            .map(_.contract.contractId)
+
+          cidsAt(time(1)) should be(empty)
+          // 'contract_expires_at < now' is strict: a proposal is not expired at its own expiresAt.
+          cidsAt(time(2)) should be(empty)
+          cidsAt(time(3)) should contain theSameElementsAs Seq(dsoProposal.contractId)
+          cidsAt(time(5)) should contain theSameElementsAs Seq(
+            dsoProposal.contractId,
+            laterDsoProposal.contractId,
+          )
+        }
+      }
+
+      unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
+        s"respects ignored owners, featured app providers and unlock controllers ($storeKind)" in {
+          val owner = userParty(1)
+          val provider = userParty(2)
+          val unlockController = userParty(3)
+          val substitutionController = userParty(4)
+          val ownerProposal =
+            unlockProposal(owner, 10, Instant.EPOCH, NonEmptyList.one(owner), time(2).toInstant)
+          val faProposal = unlockProposal(
+            userParty(5),
+            10,
+            Instant.EPOCH,
+            NonEmptyList.one(userParty(5)),
+            time(2).toInstant,
+            fullSpec = fullLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_FeaturedApp(
+                provider.toProtoPrimitive
+              )
+            ).fullLockSpecificationValue,
+          )
+          val controlledProposal = unlockProposal(
+            userParty(6),
+            10,
+            Instant.EPOCH,
+            NonEmptyList.one(unlockController),
+            time(2).toInstant,
+            fullSpec = fullLockSpecification(
+              new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1"),
+              unlockControllers = Some(Seq(Seq(userParty(6)), Seq(unlockController))),
+              substitutionControllers = Some(Seq(Seq(substitutionController))),
+            ).fullLockSpecificationValue,
+          )
+          val allProposals = Seq(ownerProposal, faProposal, controlledProposal)
+          for {
+            store <- mkStore()
+            _ <- MonadUtil.sequentialTraverse(allProposals)(
+              dummyDomain.create(_)(store.multiDomainAcsStore)
+            )
+          } yield {
+            def cidsIgnoring(ignored: Set[PartyId]) = store
+              .listExpiredUnlockProposals(Some(mkUnavailablePartiesStore(ignored).futureValue))(
+                time(3),
+                PageLimit.tryCreate(10),
+              )(TraceContext.empty)
+              .futureValue
+              .map(_.contract.contractId)
+
+            cidsIgnoring(Set.empty) should contain theSameElementsAs allProposals.map(_.contractId)
+            cidsIgnoring(Set(owner)) should contain theSameElementsAs
+              Seq(faProposal.contractId, controlledProposal.contractId)
+            cidsIgnoring(Set(provider)) should contain theSameElementsAs
+              Seq(ownerProposal.contractId, controlledProposal.contractId)
+            cidsIgnoring(Set(unlockController)) should contain theSameElementsAs
+              Seq(ownerProposal.contractId, faProposal.contractId)
+            // Neither observes an unlock proposal.
+            cidsIgnoring(Set(substitutionController, dsoParty)) should contain theSameElementsAs
+              allProposals.map(_.contractId)
+          }
+        }
+      }
 
     }
 
