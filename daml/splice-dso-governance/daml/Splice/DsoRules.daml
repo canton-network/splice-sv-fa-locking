@@ -1274,14 +1274,15 @@ template DsoRules with
       controller sv
       do
         void $ getAndValidateSvParty this (Some sv)
+        TSU.require "non-empty featuredAppRightCids" (not $ null $ featuredAppRightCids)
         targetProviderIsObserver <- featuredAppRightProviderIsObserverTarget config
         featuredAppRightCids <- forA (dedup featuredAppRightCids) \rightCid -> do
-          right <- fetchChecked (ForDso with dso) rightCid
-          if right.providerIsObserver == targetProviderIsObserver
-            then pure rightCid
-            else do
-              potentiallyUnsafeArchive rightCid
-              create right with providerIsObserver = targetProviderIsObserver
+          right <- fetchAndArchive (ForDso with dso) rightCid
+          TSU.require'
+            ("providerIsObserver", getProviderIsObserver right.providerIsObserver)
+            (TSU.notR TSU.isEqualR)
+            ("target providerIsObserver", getProviderIsObserver targetProviderIsObserver)
+          create right with providerIsObserver = targetProviderIsObserver
         pure DsoRules_SyncFeaturedAppRightsProviderIsObserverResult with featuredAppRightCids
 
     nonconsuming choice DsoRules_MergeFeaturedAppRights : DsoRules_MergeFeaturedAppRightsResult
@@ -1324,7 +1325,6 @@ template DsoRules with
               getActivityWeight right = fromOptional defaultAppActivityWeight right.activityWeight
               getAppKind right = fromOptional defaultAppKind right.appKind
               getOpsParties right = Set.fromList $ fromOptional defaultOpsParties right.opsParties
-              getProviderIsObserver right = fromOptional defaultProviderIsObserver right.providerIsObserver
 
               (activityWeight, appKind, opsParties, underlockPermanentAt, providerIsObserver) = foldl
                 (\(accActivityWeight, accAppKind, accOpsParties, accUnderlockPermanentAt, accProviderIsObserver) right -> (
@@ -1334,14 +1334,14 @@ template DsoRules with
                   case (accUnderlockPermanentAt, right.underlockPermanentAt) of
                     (Some x, Some y) -> Some $ min x y
                     _ -> optional right.underlockPermanentAt Some accUnderlockPermanentAt,
-                  accProviderIsObserver || getProviderIsObserver right
+                  accProviderIsObserver || getProviderIsObserver right.providerIsObserver
                 ))
                 (
                   getActivityWeight firstRight,
                   getAppKind firstRight,
                   getOpsParties firstRight,
                   firstRight.underlockPermanentAt,
-                  getProviderIsObserver firstRight
+                  getProviderIsObserver firstRight.providerIsObserver
                 )
                 otherRights
 

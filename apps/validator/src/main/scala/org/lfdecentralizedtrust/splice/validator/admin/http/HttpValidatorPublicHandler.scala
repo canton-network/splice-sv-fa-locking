@@ -34,7 +34,7 @@ class HttpValidatorPublicHandler(
   // Cached to avoid a scan request on every call of this public endpoint.
   private val isFeaturedCache =
     ScaffeineCache.buildTracedAsync[Future, Unit, Boolean](
-      Scaffeine().expireAfterWrite(5.minutes),
+      Scaffeine().expireAfterWrite(1.minute),
       implicit tc =>
         _ => scanConnection.lookupFeaturedAppRight(store.key.validatorParty).map(_.isDefined),
     )(logger, "validatorIsFeatured")

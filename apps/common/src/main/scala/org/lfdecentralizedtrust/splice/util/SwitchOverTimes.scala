@@ -26,7 +26,6 @@ object SwitchOverTimes {
   val defaultSvOperationsSwitchOverTimes: Map[String, CantonTimestamp] = Map(
     NoFeaturedAppChoiceContext -> CantonTimestamp.MinValue,
     UseCip104AmendedCalculationAfter -> CantonTimestamp.MinValue,
-    HideFeaturedAppRightFromProvider -> CantonTimestamp.MinValue,
   )
 
   private def hasSwitchedOverAsOf(

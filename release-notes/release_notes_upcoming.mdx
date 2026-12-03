@@ -116,10 +116,11 @@
         Because featured app rights can now be revoked when their provider does not meet the governance lock
         requirements, the provider must not be able to prevent the revocation, e.g., by not vetting the Daml packages
         that the revocation needs.
+
         Hiding is controlled by the `cip-127/hide-featured-app-right-from-provider` switch-over time in the
         `svOperationsSwitchOverTimes` of the `DsoRules` config. Until the SVs set it, nothing changes.
         Once it has passed, featured app rights granted by the SVs are created with `providerIsObserver = Some False`,
-        and SVs can hide existing featured app rights with `DsoRules_SyncFeaturedAppRightsProviderIsObserver`.
+        and SV automation hides existing featured app rights with `DsoRules_SyncFeaturedAppRightsProviderIsObserver`.
         Apps that read their `FeaturedAppRight` from the Ledger API must read it from Scan instead,
         e.g., from `/v0/featured-apps/{provider_party_id}`.
 

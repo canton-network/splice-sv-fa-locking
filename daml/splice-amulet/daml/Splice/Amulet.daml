@@ -318,6 +318,9 @@ defaultOpsParties = []
 defaultProviderIsObserver : Bool
 defaultProviderIsObserver = True
 
+getProviderIsObserver : Optional Bool -> Bool
+getProviderIsObserver = fromOptional defaultProviderIsObserver
+
 data FeaturedAppKind
   = FAK_Basic  -- ^ A basic featured app.
   | FAK_AssetMoving  -- ^ A featured asset mover, e.g., a trading venue.
@@ -384,7 +387,7 @@ template FeaturedAppRight with
       -- When set to `Some False`, the provider is not an observer. Otherwise they are an observer.
   where
     signatory dso
-    observer (if fromOptional defaultProviderIsObserver providerIsObserver then [provider] else [])
+    observer (if getProviderIsObserver providerIsObserver then [provider] else [])
     ensure validFeaturedAppRight this
 
     -- TODO(tech-debt): Remove this choice once the UI is fully switched over to FeaturedAppRight_UpdateConfig
