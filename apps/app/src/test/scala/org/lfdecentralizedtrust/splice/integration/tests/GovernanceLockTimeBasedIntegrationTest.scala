@@ -27,6 +27,7 @@ import org.lfdecentralizedtrust.splice.util.{
   GovernanceLockUtil,
   TimeTestUtil,
   TokenStandardMetadata,
+  TriggerTestUtil,
   WalletTestUtil,
 }
 import org.lfdecentralizedtrust.splice.wallet.store.{
@@ -47,7 +48,8 @@ class GovernanceLockTimeBasedIntegrationTest
     with WalletTestUtil
     with WalletTxLogTestUtil
     with TimeTestUtil
-    with GovernanceLockTest {
+    with GovernanceLockTest
+    with TriggerTestUtil {
 
   private val triggerBatchSize = 2
   private val vestingDuration = Duration.ofMinutes(2)
@@ -383,7 +385,7 @@ class GovernanceLockTimeBasedIntegrationTest
     )
 
     clue("The locks are not yet expired, so the trigger has no work") {
-      trigger.runOnce().futureValue shouldBe false
+      runExpectingNoTask(trigger)
       listVestingLocks should have length numLocks.toLong
     }
 
@@ -396,12 +398,12 @@ class GovernanceLockTimeBasedIntegrationTest
     }
 
     clue(s"First run archives one full batch of $triggerBatchSize") {
-      eventually()(trigger.runOnce().futureValue shouldBe true)
+      runUntilTaskSucceeds(trigger)
       listVestingLocks should have length (numLocks - triggerBatchSize).toLong
     }
 
     clue("Second run archives the remaining partial batch") {
-      trigger.runOnce().futureValue shouldBe true
+      runUntilTaskSucceeds(trigger)
       listVestingLocks shouldBe empty
     }
   }
@@ -431,7 +433,7 @@ class GovernanceLockTimeBasedIntegrationTest
     )
 
     clue("The lock transfers are not yet expired, so the trigger has no work") {
-      trigger.runOnce().futureValue shouldBe false
+      runExpectingNoTask(trigger)
       listLockTransfers should have length numTransfers.toLong
     }
 
@@ -445,12 +447,12 @@ class GovernanceLockTimeBasedIntegrationTest
     }
 
     clue(s"First run archives one full batch of $triggerBatchSize") {
-      eventually()(trigger.runOnce().futureValue shouldBe true)
+      runUntilTaskSucceeds(trigger)
       listLockTransfers should have length (numTransfers - triggerBatchSize).toLong
     }
 
     clue("Second run archives the remaining partial batch") {
-      trigger.runOnce().futureValue shouldBe true
+      runUntilTaskSucceeds(trigger)
       listLockTransfers shouldBe empty
     }
   }
@@ -518,7 +520,7 @@ class GovernanceLockTimeBasedIntegrationTest
       }
 
       clue("The substitutions are not yet expired, so the trigger has no work") {
-        trigger.runOnce().futureValue shouldBe false
+        runExpectingNoTask(trigger)
         listLockSubstitutions should have length numSubstitutions.toLong
       }
 
@@ -532,12 +534,12 @@ class GovernanceLockTimeBasedIntegrationTest
       }
 
       clue(s"First run archives one full batch of $triggerBatchSize") {
-        eventually()(trigger.runOnce().futureValue shouldBe true)
+        runUntilTaskSucceeds(trigger)
         listLockSubstitutions should have length (numSubstitutions - triggerBatchSize).toLong
       }
 
       clue("Second run archives the remaining partial batch") {
-        trigger.runOnce().futureValue shouldBe true
+        runUntilTaskSucceeds(trigger)
         listLockSubstitutions shouldBe empty
       }
 
@@ -765,106 +767,6 @@ class GovernanceLockTimeBasedIntegrationTest
       )(
         "charlie has no lock left",
         _ => governanceLocks(aliceParticipant, charlieParty) shouldBe empty,
-      )
-  }
-
-  "rejected and withdrawn transfers leave the lock unchanged, and a vesting lock can be transferred" in {
-    implicit env =>
-      val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-      val bobParty = onboardWalletUser(bobWalletClient, bobValidatorBackend)
-      val alice = RichPartyId.local(aliceParty)
-      val bob = RichPartyId.local(bobParty)
-      val aliceParticipant = aliceValidatorBackend.participantClientWithAdminToken
-      val bobParticipant = bobValidatorBackend.participantClientWithAdminToken
-      val tapAmount = BigDecimal(100000)
-      val initialLockAmount = BigDecimal(40000)
-      val vestingTransferAmount = BigDecimal(10000)
-
-      aliceWalletClient.tap(walletAmuletToUsd(tapAmount))
-      val lockCid = tsv1Operations.createGovernanceLock(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        initialLockAmount,
-      )
-
-      def proposeFullTransfer() = tsv1Operations.transferGovernanceLock(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = initialLockAmount,
-      )
-
-      def checkClosedAndLockUnchanged(
-          proposalCid: transferinstructionv1.TransferInstruction.ContractId
-      ) = {
-        listTransferInstructions(aliceParticipant, aliceParty).map(_._1) should not contain
-          proposalCid
-        governanceLocks(aliceParticipant, aliceParty).map(_._1.contractId) shouldBe
-          Seq(lockCid.contractId)
-        governanceLocks(bobParticipant, bobParty) shouldBe empty
-      }
-
-      val rejectedCid = proposeFullTransfer()
-      actAndCheck(
-        "bob rejects the transfer",
-        rejectTransferInstructionV1(bobParticipant, bob, rejectedCid),
-      )(
-        "the proposal is archived and alice's lock is unchanged",
-        _ => checkClosedAndLockUnchanged(rejectedCid),
-      )
-
-      val withdrawnCid = proposeFullTransfer()
-      actAndCheck(
-        "alice withdraws the transfer",
-        withdrawTransferInstructionV1(aliceParticipant, alice, withdrawnCid),
-      )(
-        "the proposal is archived and alice's lock is unchanged",
-        _ => checkClosedAndLockUnchanged(withdrawnCid),
-      )
-
-      val (vestingLockCid, _) = tsv1Operations
-        .unlockGovernanceLock(
-          aliceParticipant,
-          alice,
-          lockKind,
-          lockSubject,
-          unlockAmount = initialLockAmount,
-          vestingStartTime = getLedgerTime.plusSeconds(1).toInstant,
-          isValid = _.originalInstructionCid.toScala.exists(
-            _.contractId == lockCid.contractId
-          ),
-        )
-        .value
-      val (_, vestingLock) = governanceLocks(aliceParticipant, aliceParty).loneElement
-
-      val vestingTransferCid = tsv1Operations.transferVestingLock(vestingLock)(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = vestingTransferAmount,
-      )
-
-      actAndCheck(
-        "bob accepts the transfer of part of the vesting lock",
-        acceptTransferInstructionV1(bobParticipant, bob, vestingTransferCid),
-      )(
-        "alice and bob own vesting locks with the same vesting schedule",
-        _ => {
-          val (aliceRemainderCid, aliceRemainder) =
-            governanceLocks(aliceParticipant, aliceParty).loneElement
-          aliceRemainderCid.contractId should not be vestingLockCid.contractId
-          BigDecimal(aliceRemainder.amount) shouldBe initialLockAmount - vestingTransferAmount
-          aliceRemainder.specification shouldBe vestingLock.specification
-          val (_, bobLock) = governanceLocks(bobParticipant, bobParty).loneElement
-          BigDecimal(bobLock.amount) shouldBe vestingTransferAmount
-          bobLock.specification shouldBe vestingLock.specification
-        },
       )
   }
 

@@ -26,17 +26,17 @@ import scala.util.{Failure, Success}
   * instead of being spread across halves that would otherwise succeed.
   * If a submission is rejected because some parties were unresponsive, those parties are named by the mediator and
   * are ignored directly. Any other failure is isolated by splitting the batch in half and retrying
-  * the halves in DFS order. Once a batch of size 1 fails, the parties with the
+  * the halves in DFS order. Once a batch of size 1 fails with a vetting failure, the parties with the
   * lowest supported version on that task are marked as unavailable in the
   * [[org.lfdecentralizedtrust.splice.store.UnavailablePartiesStore]], unless they are on the safety
-  * list of protected parties.
+  * list of protected parties. Any other failure of a single task ignores no party: the task is
+  * counted as failed and not retried, and the remaining tasks are still submitted.
   * On success, all parties involved in the submitted batch are removed from the store, resetting
   * their backoff.
   */
 class UnavailablePartiesDetector(
     lookupSupportedVersion: PartyId => TraceContext => Future[Option[PackageVersion]],
     unavailablePartiesStore: UnavailablePartiesStore,
-    protectedParties: Set[PartyId],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -64,17 +64,6 @@ class UnavailablePartiesDetector(
         )
       } yield result
 
-  // TODO(#8428): move this to addParties
-  private def withoutProtected(parties: Set[PartyId]): Set[PartyId] = parties -- protectedParties
-
-  private def ignoreParties(
-      parties: Set[PartyId]
-  )(implicit tc: TraceContext): Future[Set[PartyId]] = {
-    val toIgnore = withoutProtected(parties)
-    if (toIgnore.isEmpty) Future.successful(toIgnore)
-    else unavailablePartiesStore.addParties(toIgnore.toSeq).map(_ => toIgnore)
-  }
-
   private def lookupLowestSupportedVersions(
       parties: Set[PartyId]
   )(implicit tc: TraceContext): Future[LowestSupportedVersions] =
@@ -101,7 +90,7 @@ class UnavailablePartiesDetector(
     lowestSupportedVersions.getOrElse(party, None)
 
   /** Submits the batches on top of the stack, one at a time, splitting a batch in two on a
-    * vetting failure and pushing the halves back onto the stack. Tasks involving parties that get
+    * failure and pushing the halves back onto the stack. Tasks involving parties that get
     * ignored are removed from the whole stack right away.
     */
   private def processSplitBatches[C](
@@ -136,24 +125,33 @@ class UnavailablePartiesDetector(
         //  - if the mediator named the unresponsive parties, ignore exactly those: the whole
         //    batch is rejected.
         //  - if the batch has more than one task, split it in half and retry both halves.
-        //  - if the batch has only one task, mark the parties with the lowest supported version as unavailable.
-        case Failure(UnresponsivePartiesFailure(unresponsiveParties))
-            if shrinks(current, partiesOf, withoutProtected(unresponsiveParties)) =>
-          ignoreParties(unresponsiveParties).flatMap { toIgnore =>
-            logger.info(
-              s"Batch of ${current.size} tasks was rejected due to unresponsive parties, ignoring $toIgnore"
-            )
-            processRemaining(
-              toIgnore,
-              current :: rest,
-              partiesOf,
-              submit,
-              lowestSupportedVersions,
-              result,
-              failedTasks = 0,
-            )
+        //  - if the batch has only one task and it is a vetting failure, mark the parties with the lowest
+        //    supported version as unavailable.
+        //  - if the batch has only one task and it is any other failure, record it and go on with the rest.
+        case Failure(reason @ UnresponsivePartiesFailure(unresponsiveParties))
+            if shrinks(current, partiesOf, unresponsiveParties) =>
+          unavailablePartiesStore.addParties(unresponsiveParties.toSeq).flatMap { toIgnore =>
+            if (toIgnore.isEmpty) {
+              logger.warn(
+                s"Not ignoring any party for the rejected batch, all unresponsive parties ($unresponsiveParties) are protected, failing the batch so it is retried"
+              )
+              Future.failed(reason)
+            } else {
+              logger.info(
+                s"Batch of ${current.size} tasks was rejected due to unresponsive parties, ignoring $toIgnore"
+              )
+              processRemaining(
+                toIgnore,
+                current :: rest,
+                partiesOf,
+                submit,
+                lowestSupportedVersions,
+                result,
+                failedTasks = 0,
+              )
+            }
           }
-        case Failure(reason @ VettingFailure()) if current.size > 1 =>
+        case Failure(reason) if current.size > 1 =>
           val (left, right) = current.splitAt(current.size / 2)
           logger.info(
             s"Splitting batch of ${current.size} tasks into ${left.size} and ${right.size} after failure: $reason"
@@ -173,7 +171,7 @@ class UnavailablePartiesDetector(
           val candidates =
             partiesWithMinimalSupportedVersion(involvedParties, lowestSupportedVersions)
           for {
-            result <- ignoreParties(candidates).flatMap { toIgnore =>
+            result <- unavailablePartiesStore.addParties(candidates.toSeq).flatMap { toIgnore =>
               if (toIgnore.isEmpty) {
                 logger.warn(
                   s"Not ignoring any party for the failing task, all candidates ($candidates) are protected, failing the batch so it is retried"
@@ -191,9 +189,17 @@ class UnavailablePartiesDetector(
                 )
             }
           } yield result
-        // Not a vetting failure (e.g. contention): fail the task so it is retried as a whole.
+        // The parties are not at fault for any other failure (e.g. contention or inactive contracts):
+        // the task is recorded as failed and not retried, and the rest of the stack goes on.
         case Failure(reason) =>
-          Future.failed(reason)
+          logger.info(s"Isolated unexpected failure to a single task, not retrying it: $reason")
+          processSplitBatches(
+            rest,
+            partiesOf,
+            submit,
+            lowestSupportedVersions,
+            result.addFailure(),
+          )
       }
   }
 
@@ -300,6 +306,8 @@ object UnavailablePartiesDetector {
         ignoredParties = ignoredParties ++ parties,
         failedTasks = this.failedTasks + failedTasks,
       )
+
+    def addFailure(): Result = copy(failedTasks = failedTasks + 1)
 
     def summary: String =
       s"submitted $submittedTasks tasks, failed $failedTasks, " +

@@ -22,8 +22,8 @@ import Splice.ValidatorLicense
 import Splice.Scripts.Util
 
 import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules)
-import Splice.GovernanceLock (FullLockSpecification(..), GovernanceLockKind(..))
-import Splice.Scripts.TestGovernanceLocks (expectSuccess, tsv1Operations, testEnvRegistries, submitWithTransferContext, assertFromSome, checkHolding', expectFailureContaining)
+import Splice.GovernanceLock (GovernanceLockKind(..), requireFullLock)
+import Splice.Scripts.TestGovernanceLocks (expectSuccess, fullLockSpecification, tsv1Operations, testEnvRegistries, submitWithTransferContext, assertFromSome, checkHolding', expectFailureContaining)
 import Splice.Scripts.TestGovernanceLockSvRewards (SvRewardRounds(..), MintSvRewardsRequest(..), createSvRewardCoupons, prepareSvRewardRounds, mintSvRewardsRequest, expectedSvRewardSplit, checkSingleSvLock, getExternalPartyAmuletRulesWithDisclosure, svRewardTopUpArgs)
 import Splice.Scripts.TokenStandard.TestAmuletTokenStandardTestEnv
 import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
@@ -625,7 +625,7 @@ testMintingDelegation_TopUpGovernanceLock = do
 
   AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
   initialLockCid <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 svKind
+    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
 
   now <- getTime
   delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` days 30)
@@ -654,7 +654,7 @@ testMintingDelegation_TopUpGovernanceLock_checksExpiry = do
 
   AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
   _ <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 svKind
+    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
   [coupon] <- createSvRewardCoupons dso provider1 beneficiary [1000]
   rounds <- prepareSvRewardRounds dso
 
@@ -677,7 +677,7 @@ testMintingDelegation_TopUpGovernanceLock_onlyDelegate = do
 
   AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
   _ <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 svKind
+    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
 
   now <- getTime
   delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` days 30)
@@ -719,11 +719,12 @@ submitTopUpGovernanceLock
 submitTopUpGovernanceLock env rounds submitter delegationCid request = do
   let registry = env.registriesEnv.amuletV2
   (rulesCid : ContractId ExternalPartyAmuletRules, rulesD) <- getExternalPartyAmuletRulesWithDisclosure registry
+  specification <- requireFullLock $ fullLockSpecification request.kind
   submitWithTransferContext registry
     (actAs submitter <> readAs request.owner <> discloseMany' (rulesD <> rounds.disclosures <> request.extraDisclosures))
     \context -> exerciseCmd delegationCid MintingDelegation_TopUpGovernanceLock with
       topUpArgs = svRewardTopUpArgs rounds request.coupons request.percentage
       requestedAt = request.requestedAt
       externalPartyAmuletRulesCid = rulesCid
-      specification = FullLockSpecification with kind = request.kind
+      specification
       extraArgs = ExtraArgs with context; meta = emptyMetadata

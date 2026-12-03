@@ -96,6 +96,7 @@ import org.lfdecentralizedtrust.tokenstandard.transferinstruction.v1.Resource as
 import org.lfdecentralizedtrust.tokenstandard.transferinstruction.v2.Resource as TokenStandardTransferInstructionV2Resource
 
 import scala.concurrent.{ExecutionContextExecutor, Future}
+import scala.util.control.NonFatal
 
 /** Class representing a Validator app instance. */
 class ValidatorApp(
@@ -161,6 +162,15 @@ class ValidatorApp(
       ledgerClient: SpliceLedgerClient,
   )(implicit traceContext: TraceContext): scala.concurrent.Future[Option[CantonTimestamp]] =
     for {
+      _ <- Future.unit
+      _ = if (!config.svValidator) config.domains.global.url.foreach { url =>
+        // TODO(#8730) remove completely for 0.12.0
+        logger.warn(
+          s"domains.global.url ($url) is deprecated and will be removed in a future version. " +
+            "It is strongly recommended to switch to using an equivalent \"bft-custom\" " +
+            "configuration with a threshold of 1, especially around logical synchronizer upgrades."
+        )
+      }
       initialSynchronizerTime <-
         withParticipantAdminConnection { participantAdminConnection =>
           for {
@@ -254,16 +264,26 @@ class ValidatorApp(
                   participantAdminConnection,
                   loggerFactory,
                   config.latestPackagesOnly,
-                  config.parameters.enabledFeatures.enableUnsupportedDarsUnvetting,
                 )
                 _ <-
                   MonadUtil.sequentialTraverse_(Seq(globalSynchronizerId) ++ extraSynchronizerIds) {
                     synchronizerId =>
-                      packageVetting.vetCurrentPackages(
-                        synchronizerId,
-                        amuletRules,
-                        config.additionalPackagesToUnvet,
-                      )
+                      packageVetting
+                        .vetCurrentPackages(
+                          synchronizerId,
+                          amuletRules,
+                          config.additionalPackagesToUnvet,
+                          RetryFor.ClientCalls,
+                        )
+                        .recover {
+                          // Don't fail the startup, the ValidatorPackageVettingTrigger vets the packages on the global synchronizer later.
+                          case NonFatal(e)
+                              if !config.failOnStartupVettingFailure && !retryProvider.isClosing =>
+                            logger.warn(
+                              s"Failed to vet packages on $synchronizerId during startup, continuing",
+                              e,
+                            )
+                        }
                   }
               } yield ()
             }
@@ -851,12 +871,6 @@ class ValidatorApp(
           loggerFactory,
         )
 
-      packageVersionSupport = PackageVersionSupport.createPackageVersionSupport(
-        synchronizerId,
-        readOnlyLedgerConnection,
-        loggerFactory,
-      )
-
       adminHandler =
         new HttpValidatorAdminHandler(
           automation,
@@ -882,7 +896,6 @@ class ValidatorApp(
             retryProvider,
             validatorTopupConfig,
             dedupDuration,
-            packageVersionSupport,
           ),
           walletManager,
         )
@@ -906,7 +919,6 @@ class ValidatorApp(
           new HttpStatusWalletHandler(
             walletManager,
             loggerFactory,
-            packageVersionSupport,
           ),
           walletManager,
         )

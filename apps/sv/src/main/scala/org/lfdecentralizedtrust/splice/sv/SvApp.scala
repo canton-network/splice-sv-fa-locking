@@ -43,6 +43,9 @@ import org.lfdecentralizedtrust.splice.automation.{AutomationService, DomainTime
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.*
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_RegisterSynchronizer
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_CreateUnclaimedRewardsBurnInstruction
 import org.lfdecentralizedtrust.splice.config.SharedSpliceAppParameters
 import org.lfdecentralizedtrust.splice.environment.*
 import org.lfdecentralizedtrust.splice.environment.BaseLedgerConnection.INITIAL_ROUND_USER_METADATA_KEY
@@ -168,9 +171,6 @@ class SvApp(
           ),
           loggerFactory,
           retryProvider,
-          SequencerConfig.fromConfig(
-            svSynchronizerConfig.sequencer
-          ),
           svSynchronizerConfig,
         )
       )
@@ -465,6 +465,7 @@ class SvApp(
           dsoPartyHosting,
           loggerFactory,
         ),
+        svAutomation.onboardingSnapshotService,
         loggerFactory,
       )
 
@@ -514,7 +515,7 @@ class SvApp(
           val errorHandler = new HttpErrorHandler(loggerFactory)
           def buildOperation(service: String, operation: String) = {
             metrics.httpServerMetrics
-              .withMetrics(service)(operation)(traceContext)
+              .withMetrics(service)(operation)
               .tflatMap(_ => {
                 httpRateLimiter.withRateLimit(service)(operation).tflatMap { _ =>
                   config.parameters.customTimeouts.get(operation) match {
@@ -541,6 +542,7 @@ class SvApp(
                 publicHandler,
                 operation =>
                   buildOperation("svPublic", operation)
+                    .tflatMap(_ => withRangeSupport)
                     .tflatMap(_ => provide(traceContext)),
               ),
               SvOperatorResource.routes(
@@ -763,7 +765,6 @@ object SvApp {
       )
   }
 
-  // TODO(DACH-NY/canton-network-node#5364): move this and like functions into appropriate utility namespaces
   def prepareValidatorOnboarding(
       secret: ValidatorOnboardingSecret,
       expiresIn: NonNegativeFiniteDuration,
@@ -902,11 +903,16 @@ object SvApp {
       "Splice.DsoRules",
       "ActionRequiringConfirmation",
     )(action)
-    FeaturedAppRightValidator
-      .validateFeaturedAppRightAction(
-        decodedAction,
-        dsoStoreWithIngestion.store,
-      )
+    val validated: Future[Either[String, Unit]] =
+      validateVoteRequestAction(decodedAction) match {
+        case Left(reason) => Future.successful(Left(reason))
+        case Right(()) =>
+          FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            decodedAction,
+            dsoStoreWithIngestion.store,
+          )
+      }
+    validated
       .flatMap {
         case Left(err) => Future.successful(Left(err))
         case Right(()) =>
@@ -959,6 +965,24 @@ object SvApp {
             }
       }
   }
+
+  def validateVoteRequestAction(action: ActionRequiringConfirmation): Either[String, Unit] =
+    action match {
+      case arc: ARC_DsoRules =>
+        arc.dsoAction match {
+          // Daml does not check the synchronizer id. A malformed one can't name a real synchronizer,
+          // and the SV and Scan stores can't index its paymaster's traffic, so it's never merged.
+          case register: SRARC_RegisterSynchronizer =>
+            SynchronizerId
+              .fromString(register.dsoRules_RegisterSynchronizerValue.synchronizerId)
+              .bimap(err => s"Invalid synchronizer id: $err", _ => ())
+          case burn: SRARC_CreateUnclaimedRewardsBurnInstruction
+              if burn.dsoRules_CreateUnclaimedRewardsBurnInstructionValue.amount.signum <= 0 =>
+            Left("The amount of unclaimed rewards to burn must be positive.")
+          case _ => Right(())
+        }
+      case _ => Right(())
+    }
 
   def archiveDryRunRewardAccountingContracts(
       rounds: Seq[Long],
@@ -1185,7 +1209,7 @@ object SvApp {
   )(implicit ec: ExecutionContext, tc: TraceContext): Future[Unit] = {
     val store = dsoStoreWithIngestion.store
     val svParty = store.key.svParty
-    logger.debug("Receiving or creating validator license for SV party")
+    logger.info("Receiving or creating validator license for SV party")
     for {
       _ <- retryProvider.retry(
         RetryFor.WaitingOnInitDependency,
@@ -1201,7 +1225,7 @@ object SvApp {
               logger.info("Validator license for SV party already exists")
               Future.unit
             case QueryResult(offset, None) =>
-              logger.debug("Trying to create validator license for SV party")
+              logger.info("Trying to create validator license for SV party")
               val dsoParty = store.key.dsoParty
               val cmd = dsoRules.exercise(
                 _.exerciseDsoRules_OnboardValidator(

@@ -9,7 +9,8 @@ import {
   DomainMigrationIndex,
   ExactNamespace,
   getAdditionalJvmOptions,
-  getLedgerApiAudience,
+  getApiAudience,
+  getClientId,
   getParticipantKmsHelmResources,
   InstalledHelmChart,
   installSpliceHelmChart,
@@ -49,6 +50,9 @@ export type ParticipantArgs = {
   disableProtection?: boolean;
   participantAdminUserNameFrom?: k8s.types.input.core.v1.EnvVarSource;
   imagePullServiceAccountName?: string;
+  nodeIdentifier: string;
+  enableAutoInit: boolean;
+  enableTopologyKeyMonitorAccess?: boolean;
 };
 
 export type ParticipantOutput = {
@@ -85,11 +89,15 @@ function installParticipantChart(
     auth0,
     participantAdminUserNameFrom,
     imagePullServiceAccountName,
+    nodeIdentifier,
+    enableAutoInit,
+    enableTopologyKeyMonitorAccess,
   }: ParticipantArgs,
   db: Postgres,
   customOptions?: SpliceCustomResourceOptions
 ): InstalledHelmChart {
   const defaultValues: ChartValues = loadDefaultParticipantValues(
+    xns,
     auth0,
     DecentralizedSynchronizerUpgradeConfig.activeMigrationId
   );
@@ -108,10 +116,12 @@ function installParticipantChart(
       // the following will not be needed when the MIGRATION_ID gets removed from defaults
       databaseName: `participant_${DecentralizedSynchronizerUpgradeConfig.frozenMigrationId}`,
     },
-    auth: {
-      ...defaultValues.auth,
-      targetAudience: getLedgerApiAudience(auth0, xns.logicalName),
-      jwksUrl: `https://${auth0.auth0Domain}/.well-known/jwks.json`,
+    adminApi: {
+      ...defaultValues.adminApi,
+      auth: {
+        ...defaultValues.adminApi?.auth,
+        additionalUsers: [`${getClientId(auth0, 'sv', xns.logicalName)}@clients`],
+      },
     },
     ...kmsValues,
     additionalEnvVars: [
@@ -130,7 +140,10 @@ function installParticipantChart(
     enableKeyDownload: svParticipantKeyDownloadEnabled(participant),
     serviceAccountName: imagePullServiceAccountName,
     resources: participant?.resources,
+    nodeIdentifier,
+    enableAutoInit,
     pvc: persistentHeapDumpsPvc(),
+    enableTopologyKeyMonitorAccess,
   };
 
   return installSpliceHelmChart(xns, 'participant', 'splice-participant', values, version, {
@@ -140,6 +153,7 @@ function installParticipantChart(
 }
 
 function loadDefaultParticipantValues(
+  xns: ExactNamespace,
   auth0: Auth0Config,
   migrationId: DomainMigrationIndex
 ): ChartValues {
@@ -148,6 +162,12 @@ function loadDefaultParticipantValues(
     {
       MIGRATION_ID: `${migrationId}`,
       OIDC_AUTHORITY_URL: auth0.auth0Domain,
+      OIDC_AUTHORITY_LEDGER_API_AUDIENCE: getApiAudience('ledgerApi', xns.logicalName),
+      OIDC_AUTHORITY_PARTICIPANT_ADMIN_API_AUDIENCE: getApiAudience(
+        'participantAdminApi',
+        xns.logicalName
+      ),
+      VALIDATOR_CLIENT_ID: getClientId(auth0, 'validator', xns.logicalName),
     }
   );
 }

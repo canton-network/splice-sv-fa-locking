@@ -34,7 +34,7 @@ testMintSvRewardsIntoExistingLock = do
       weight = 1000
 
   AmuletRegistryV2.tapFaucet registry alice 30000.0
-  initialLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 svKind
+  initialLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification svKind)
 
   [coupon1, coupon2, coupon3, coupon4] <- createSvRewardCoupons dso provider1 alice [weight, weight, weight, weight]
   rounds <- prepareSvRewardRounds dso
@@ -115,10 +115,10 @@ testMintSvRewardsOnlyMergesSameKey = do
 
   AmuletRegistryV2.tapFaucet registry alice 60000.0
   AmuletRegistryV2.tapFaucet registry bob 20000.0
-  targetLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 svKind
-  otherSvLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 otherSvKind
-  faLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (GLK_FeaturedApp with provider = bob)
-  bobLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) bob 20000.0 svKind
+  targetLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification svKind)
+  otherSvLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification otherSvKind)
+  faLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (fullLockSpecification (GLK_FeaturedApp with provider = bob))
+  bobLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) bob 20000.0 (fullLockSpecification svKind)
   Some otherSvLock <- queryContractId alice otherSvLockCid
   Some faLock <- queryContractId alice faLockCid
   Some bobLock <- queryContractId bob bobLockCid
@@ -150,9 +150,9 @@ testMintSvRewardsFailures = do
       weight = 1000
 
   AmuletRegistryV2.tapFaucet registry alice 60000.0
-  _ <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 svKind
-  _ <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (GLK_FeaturedApp with provider = bob)
-  _ <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (GLK_ProvisionalFeaturedApp with provider = bob)
+  _ <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification svKind)
+  _ <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (fullLockSpecification (GLK_FeaturedApp with provider = bob))
+  _ <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (fullLockSpecification (GLK_ProvisionalFeaturedApp with provider = bob))
 
   [aliceCoupon] <- createSvRewardCoupons dso provider1 alice [weight]
   [bobCoupon] <- createSvRewardCoupons dso provider1 bob [weight]
@@ -271,10 +271,11 @@ submitMintSvRewardsIntoLock
 submitMintSvRewardsIntoLock env rounds MintSvRewardsRequest{..} = do
   let registry = env.registriesEnv.amuletV2
   (rulesCid, rulesD) <- getExternalPartyAmuletRulesWithDisclosure registry
+  specification <- requireFullLock $ fullLockSpecification kind
   submitWithTransferContext registry (actAs owner <> discloseMany' (rulesD <> rounds.disclosures <> extraDisclosures)) \context ->
     exerciseCmd rulesCid ExternalPartyAmuletRules_MintSvRewardsIntoLock with
       owner
-      specification = FullLockSpecification with kind
+      specification
       topUpArgs = svRewardTopUpArgs rounds coupons percentage
       requestedAt
       expectedDso
@@ -305,4 +306,3 @@ checkSingleSvLock owner lockCid amount = do
     isSvLock l = case governanceLockKind l.specification of
       GLK_SuperValidatorRightsOwner _ -> True
       _ -> False
-

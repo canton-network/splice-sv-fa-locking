@@ -79,7 +79,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletTransferInstructionTrigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -88,7 +87,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletAllocationTrigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -97,7 +95,6 @@ class DsoDelegateBasedAutomationService(
     registerTrigger(
       new ExpiredAmuletAllocationV2Trigger(
         config,
-        clock,
         triggerContext,
         svTaskContext,
         unavailablePartiesStore,
@@ -114,6 +111,12 @@ class DsoDelegateBasedAutomationService(
     )
     registerTrigger(
       new ExpireFeaturedAppConfigUpdateInstructionTrigger(triggerContext, svTaskContext)
+    )
+    registerTrigger(
+      new ExecuteRevokeFeaturedAppRightInstructionTrigger(triggerContext, svTaskContext)
+    )
+    registerTrigger(
+      new ExpireRevokeFeaturedAppRightInstructionTrigger(triggerContext, svTaskContext)
     )
 
     registerTrigger(new MergeUnclaimedRewardsTrigger(triggerContext, svTaskContext))
@@ -184,6 +187,18 @@ class DsoDelegateBasedAutomationService(
     )
     registerTrigger(
       new ExpiredUnclaimedActivityRecordTrigger(
+        triggerContext,
+        svTaskContext,
+      )
+    )
+    registerTrigger(
+      new ExecuteUnclaimedRewardsBurnInstructionTrigger(
+        triggerContext,
+        svTaskContext,
+      )
+    )
+    registerTrigger(
+      new ExpiredUnclaimedRewardsBurnInstructionTrigger(
         triggerContext,
         svTaskContext,
       )
@@ -264,6 +279,21 @@ class DsoDelegateBasedAutomationService(
         unavailablePartiesStore,
       )
     )
+    registerTrigger(
+      new FeaturedAppPermanentUnderlockTrigger(
+        config,
+        triggerContext,
+        svTaskContext,
+        unavailablePartiesStore,
+      )
+    )
+    registerTrigger(
+      new MergeFeaturedAppRightsTrigger(
+        triggerContext,
+        config.mergeFeaturedAppRightsInterval,
+        svTaskContext,
+      )
+    )
   }
 }
 
@@ -300,6 +330,8 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[AllocateUnallocatedUnclaimedActivityRecordTrigger],
     aTrigger[ExpiredUnallocatedUnclaimedActivityRecordTrigger],
     aTrigger[ExpiredUnclaimedActivityRecordTrigger],
+    aTrigger[ExecuteUnclaimedRewardsBurnInstructionTrigger],
+    aTrigger[ExpiredUnclaimedRewardsBurnInstructionTrigger],
     aTrigger[MergeUnclaimedDevelopmentFundCouponsTrigger],
     aTrigger[ExpiredDevelopmentFundCouponTrigger],
     aTrigger[ExpireRewardCouponV2Trigger],
@@ -311,7 +343,11 @@ object DsoDelegateBasedAutomationService extends AutomationServiceCompanion {
     aTrigger[ExpireGovernanceLockTransferTrigger],
     aTrigger[ExpireGovernanceLockSubstitutionTrigger],
     aTrigger[ProvisionalFeaturedAppLockConversionTrigger],
+    aTrigger[FeaturedAppPermanentUnderlockTrigger],
+    aTrigger[MergeFeaturedAppRightsTrigger],
     aTrigger[ExecuteFeaturedAppConfigUpdateInstructionTrigger],
     aTrigger[ExpireFeaturedAppConfigUpdateInstructionTrigger],
+    aTrigger[ExecuteRevokeFeaturedAppRightInstructionTrigger],
+    aTrigger[ExpireRevokeFeaturedAppRightInstructionTrigger],
   )
 }

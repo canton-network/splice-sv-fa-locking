@@ -93,7 +93,7 @@ monitoring:
           seconds: 1200
       acsSnapshots:
         saveLatencyThresholdSeconds: 5400
-        updateLatencyThresholdSeconds: 3
+        updateLatencyThresholdSeconds: 10
       cantonBft:
         mempoolMaxSizeThreshold: 100
       cloudArmor:
@@ -231,14 +231,10 @@ pulumiStacks:
       requests:
         memory: '6Gi'
 splitwell:
-  participant:
-    additionalEnvVars:
-      - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-        value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
   walletGateway:
-    enabled: false
-    portfolioVersion: '1.14.0'
-    version: '1.13.0'
+    enabled: true
+    portfolioVersion: '1.16.0'
+    version: '1.16.0'
 sv:
   scan:
     externalRateLimits:
@@ -280,9 +276,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -351,9 +344,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -425,9 +415,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -496,9 +483,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -567,9 +551,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -638,9 +619,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -709,9 +687,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -780,9 +755,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -851,9 +823,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -922,9 +891,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -993,9 +959,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1064,9 +1027,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1135,9 +1095,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1206,9 +1163,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1277,9 +1231,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1348,9 +1299,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1419,9 +1367,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1490,9 +1435,6 @@ svs:
           cpu: '1'
           memory: '2Gi'
     participant:
-      additionalEnvVars:
-        - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-          value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
       bftSequencerConnection: true
       resources:
         limits:
@@ -1568,18 +1510,14 @@ validator1:
   deduplicationDuration: '30m'
   logging:
     level: 'DEBUG'
-  participant:
-    additionalEnvVars:
-      - name: 'ADDITIONAL_CONFIG_PARTICIPANT_PRUNING'
-        value: "# Ignore missing ACS commitment and commitment mismatches\ncanton.participants.participant.parameters.stores.safe-to-prune-commitment-state = \"all\"\n"
   participantPruningSchedule:
     cron: '0 /10 * * * ?'
     maxDuration: '5m'
     retention: '1h'
   walletGateway:
     enabled: true
-    portfolioVersion: '1.14.0'
-    version: '1.13.0'
+    portfolioVersion: '1.16.0'
+    version: '1.16.0'
 validators:
   validator-runbook:
     namespace: 'validator'
@@ -1590,5 +1528,5 @@ validators:
     partyHint: 'digitalasset-testValidator-1'
     walletGateway:
       enabled: true
-      portfolioVersion: '1.14.0'
-      version: '1.13.0'
+      portfolioVersion: '1.16.0'
+      version: '1.16.0'

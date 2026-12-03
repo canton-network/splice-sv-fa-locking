@@ -54,7 +54,8 @@ class UnavailablePartiesDetectorTest
   private val ignoreDuration = NonNegativeFiniteDuration(1.hour)
 
   private def mkStore(
-      initialParties: Set[PartyId] = Set.empty
+      initialParties: Set[PartyId] = Set.empty,
+      protectedParties: Set[PartyId] = Set(dso),
   ): Future[DbUnavailablePartiesStore] =
     for {
       store <- DbUnavailablePartiesStore(
@@ -63,6 +64,7 @@ class UnavailablePartiesDetectorTest
         ignoreDuration,
         ignoreDuration,
         wallClock,
+        protectedParties,
         loggerFactory,
       )
       _ <- store.addParties(initialParties.toSeq)
@@ -110,12 +112,10 @@ class UnavailablePartiesDetectorTest
   private def splitting(
       store: UnavailablePartiesStore,
       versions: Map[PartyId, Option[PackageVersion]],
-      protectedParties: Set[PartyId] = Set(dso),
   ) =
     new UnavailablePartiesDetector(
       p => _ => Future.successful(versions.getOrElse(p, Some(v2))),
       store,
-      protectedParties,
       loggerFactory,
     )
 
@@ -124,13 +124,12 @@ class UnavailablePartiesDetectorTest
       versions: Map[PartyId, Option[PackageVersion]],
       failingContracts: Set[String],
       store: Future[DbUnavailablePartiesStore] = mkStore(),
-      protectedParties: Set[PartyId] = Set(dso),
       failure: => StatusRuntimeException = submissionFailure(),
   ): Future[
     (UnavailablePartiesDetector.Result, Seq[Seq[String]], DbUnavailablePartiesStore)
   ] = store.flatMap { store =>
     val submissions = new AtomicReference[Seq[Seq[String]]](Seq.empty)
-    splitting(store, versions, protectedParties)
+    splitting(store, versions)
       .processBatch[Contract](
         contracts,
         _.parties,
@@ -214,7 +213,7 @@ class UnavailablePartiesDetectorTest
             contracts,
             Map(alice -> Some(v1), dso -> Some(v2)),
             Set("c1"),
-            protectedParties = Set(dso, alice),
+            mkStore(protectedParties = Set(alice, dso)),
           ).failed,
           _.warningMessage should include("all candidates"),
         )
@@ -296,7 +295,36 @@ class UnavailablePartiesDetectorTest
       }
     }
 
-    "fail the whole batch without ignoring anyone on unrelated errors" in {
+    "split on unexpected errors, submit the other tasks, and not fail or ignore anyone" in {
+      mkStore().flatMap { store =>
+        val submissions = new AtomicReference[Seq[Seq[String]]](Seq.empty)
+        val contracts = Seq(
+          Contract("c1", Set(alice, dso)),
+          Contract("c2", Set(bob, dso)),
+          Contract("c3", Set(charlie, dso)),
+        )
+        splitting(store, Map.empty)
+          .processBatch[Contract](
+            contracts,
+            _.parties,
+            batch => {
+              submissions.updateAndGet(_ :+ batch.map(_.id))
+              if (batch.exists(_.id == "c2"))
+                Future.failed(submissionFailure(reason = "LOCAL_VERDICT_INACTIVE_CONTRACTS"))
+              else Future.unit
+            },
+          )
+          .map { result =>
+            result.failedTasks shouldBe 1
+            // c1 before and c3 after the failing c2 are still submitted
+            submissions.get() shouldBe
+              Seq(Seq("c1", "c2", "c3"), Seq("c1"), Seq("c2", "c3"), Seq("c2"), Seq("c3"))
+            store.listParties().futureValue shouldBe empty
+          }
+      }
+    }
+
+    "not retry or ignore anyone on unrelated errors" in {
       val contracts =
         Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
       run(
@@ -304,7 +332,10 @@ class UnavailablePartiesDetectorTest
         Map(alice -> Some(v1)),
         Set("c1"),
         failure = submissionFailure(reason = "CONTRACT_NOT_ACTIVE"),
-      ).failed.flatMap(_ => mkStore()).flatMap(_.listParties()).map(_ shouldBe empty)
+      ).map { case (result, _, store) =>
+        result.failedTasks shouldBe 1
+        store.listParties().futureValue shouldBe empty
+      }
     }
 
     "split on NO_SYNCHRONIZER_FOR_SUBMISSION caused by unknown packages" in {
@@ -325,7 +356,7 @@ class UnavailablePartiesDetectorTest
       }
     }
 
-    "fail the whole batch on NO_SYNCHRONIZER_FOR_SUBMISSION for other reasons" in {
+    "not retry or ignore anyone on NO_SYNCHRONIZER_FOR_SUBMISSION for other reasons" in {
       val contracts =
         Seq(Contract("c1", Set(alice, dso)), Contract("c2", Set(bob, dso)))
       run(
@@ -337,7 +368,10 @@ class UnavailablePartiesDetectorTest
           message =
             "No valid synchronizer for submission found. Discarded synchronizers: sync::1: Parties Set(alice) don't have an active participant on synchronizer sync::1",
         ),
-      ).failed.flatMap(_ => mkStore()).flatMap(_.listParties()).map(_ shouldBe empty)
+      ).map { case (result, _, store) =>
+        result.failedTasks shouldBe 1
+        store.listParties().futureValue shouldBe empty
+      }
     }
 
     "stay stack safe when isolating thousands of failing tasks" in {

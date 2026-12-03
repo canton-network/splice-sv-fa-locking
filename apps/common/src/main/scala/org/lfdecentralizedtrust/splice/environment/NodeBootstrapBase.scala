@@ -34,8 +34,7 @@ import org.lfdecentralizedtrust.splice.config.SpliceBackendConfig
 trait NodeBootstrap[+N <: CantonNode]
     extends CantonNodeBootstrap[
       N
-    ] // TODO(DACH-NY/canton-network-node#736): remove the dependency on this trait.
-    {
+    ] {
 
   def name: InstanceName
   def clock: Clock
@@ -50,7 +49,6 @@ trait NodeBootstrap[+N <: CantonNode]
 
   def getNode: Option[N]
 
-  // TODO(DACH-NY/canton-network-node#736): following methods are only here because of the CantonNodeBootstrap trait
   def crypto: Option[Crypto] = ???
 
 }
@@ -86,6 +84,8 @@ abstract class NodeBootstrapBase[
 ) extends NodeBootstrap[T]
     with HasCloseContext
     with NoTracing {
+
+  override def parameters: ParameterConfig = parameterConfig
 
   protected val tracerProvider = TracerProvider.Factory(configuredOpenTelemetry, name.unwrap)
   implicit val tracer: Tracer = tracerProvider.tracer
@@ -153,7 +153,6 @@ abstract class NodeBootstrapBase[
   def getNode: Option[T] = ref.get()
   def isInitialized: Boolean = ref.get().isDefined
 
-  // TODO(DACH-NY/canton-network-node#736): obviously we don't need this. however, removing this likely requires a Canton upstream change.
   // This absolutely must be a "def", because it is used during class initialization.
   protected def connectionPoolForParticipant: Boolean = false
 
@@ -232,7 +231,7 @@ abstract class NodeBootstrapBase[
         val instances =
           List(httpAdminService) ++ grpcAdminServers ++ getNode.toList ++ stores ++ List(clock)
         LifeCycle.close(instances*)(logger)
-        logger.debug(s"Successfully completed shutdown of $name")
+        logger.info(s"Successfully completed shutdown of $name")
       } else {
         logger.warn(
           s"Unnecessary second close of node $name invoked. Ignoring it.",

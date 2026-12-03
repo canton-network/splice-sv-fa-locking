@@ -14,8 +14,6 @@ validator1:
     additionalEnvVars:
       - name: ADDITIONAL_CONFIG_VALIDATOR1_DUMMY_NAME
         value: ADDITIONAL_CONFIG_VALIDATOR1_DUMMY_NAME
-  walletGateway:
-    enabled: true
 multiValidator: !include(../../configs/shared/multi-validator.yaml)
   # Load Tests
   # 5 deployments with 10 validators in each so 50 total
@@ -184,6 +182,20 @@ monitoring:
                 endTime: '13:00'
             weekdays:
               - thursday
+      - name: prometheus-sv1-mute
+        prometheus: true
+        objectMatchers:
+          - [ 'alertname', '=~', 'NodeCPUHighUsage|KubeDeploymentReplicasMismatch' ]
+          - [ 'namespace', '=', 'sv-1' ]
+        timeWindows:
+          - times:
+              - startTime: '02:00'
+                endTime: '04:00'
+            weekdays:
+              - saturday:sunday
+          - times:
+              - startTime: '22:00'
+                endTime: '23:30'
 operatorDeployment:
   reference:
     gitReference: refs/heads/main

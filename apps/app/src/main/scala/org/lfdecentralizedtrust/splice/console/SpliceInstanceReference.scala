@@ -26,7 +26,7 @@ import com.daml.scalautil.Statement.discard
 import com.digitalasset.canton.LfPackageId
 import com.digitalasset.canton.admin.api.client.commands.GrpcAdminCommand
 import com.digitalasset.canton.admin.api.client.data.NodeStatus
-import com.digitalasset.canton.config.NonNegativeDuration
+import com.digitalasset.canton.config.{Confidential, NonNegativeDuration}
 import com.digitalasset.canton.console.commands.{
   KeyAdministrationGroup,
   PartiesAdministrationGroup,
@@ -74,7 +74,6 @@ trait AppReference extends InstanceReference {
 
   override type Status = SpliceStatus
 
-  // TODO(DACH-NY/canton-network-node#736): remove/cleanup all the uninteresting console commands copied from Canton.
   @Help.Summary("Health and diagnostic related commands")
   @Help.Group("Health")
   // Doesn't make sense for splice
@@ -112,7 +111,6 @@ trait HttpAppReference extends AppReference with HttpCommandRunner {
 
   def basePath: String
 
-  // TODO (DACH-NY/canton-network-node#4606): Refactor so that these two methods don't need to be implemented
   override def keys: KeyAdministrationGroup = noGrpcError()
 
   override def adminCommand[Result](
@@ -273,8 +271,8 @@ trait AppBackendReference extends AppReference with LocalInstanceReference {
     RemoteParticipantConfig(
       participantClientConfig.adminApi.clientConfig,
       participantClientConfig.ledgerApi.clientConfig,
-      token = maybeLedgerApiToken,
-      adminApiToken = maybeAdminApiToken,
+      token = maybeLedgerApiToken.map(Confidential(_)),
+      adminApiToken = maybeAdminApiToken.map(Confidential(_)),
     )
   }
 

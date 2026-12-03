@@ -76,15 +76,13 @@ still allow the PR to be merged, please include the text `[force]` in your last 
 
 ### Requesting Cluster Tests
 
-There are two types of cluster tests that can be requested on a PR:
-- A basic cluster test, which deploys a scratch cluster, and runs the test suite against it.
-- A Hard Migration test, which tests the full hard migration workflow on a scratch cluster.
+There are three types of cluster tests that can be requested on a PR:
+- A basic cluster test (`/cluster_test`), which deploys a scratch cluster, and runs the test suite against it.
+- An upgrade test (`/upgrade_test`).
+- A logical synchronizer upgrade test (`/lsu_test`).
 
-To request a cluster test to be run on your PR, comment `/cluster_test` on the PR. The job will paste a comment with instructions for
-maintainers.
-To request an `/upgrade_test`, `/hdm_test` or `/lsu_test`,
-comment on your PR. After commenting, the job needs to be approved to actually run. If you're a Digital Asset employee, you can self-approve; otherwise,
-contact an existing maintainer to approve it.
+To request one, comment the corresponding command on the PR. The job will paste a comment with the `cncluster` command
+a maintainer can run to trigger the test; nothing is triggered by the comment itself.
 
 ## Running Tests Locally
 
@@ -462,18 +460,18 @@ Any more specific run requires using NPM directly. To do that the following prer
 
 To run all tests from one or more Pulumi projects execute the following command.
 ```
-npm exec -- jest --selectProjects <project> [project]...
+npm run test -- --selectProjects <project> [project]...
 ```
 Specific suites are selected by passing one or more patterns as positional arguments. For example
 the following matches `$SPLICE_ROOT/cluster/pulumi/common/src/retries.test.ts` but also any suite
 that contains `retries` in its path.
 ```
-npm exec -- jest retries
+npm run test retries
 ```
 Lastly, individual tests can be filtered using the `--testNamePattern` or `-t` for short as shown
 in the following example:
 ```
-npm exec -- jest -t "retry runs the action again if it fails with an exception"
+npm run test -- -t "retry runs the action again if it fails with an exception"
 ```
 All the above ways of filtering tests can be combined to achieve the desired run. More information
 on jest CLI can be found [here](https://jestjs.io/docs/cli). One might also opt for an IDE extension.

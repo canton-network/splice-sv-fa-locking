@@ -206,7 +206,8 @@ trait NodeInitializerUtil extends NamedLogging with Spanning with SynchronizerNo
     */
   protected def newUnavailablePartiesStore(
       dsoStore: SvDsoStore
-  )(implicit ec: ExecutionContext, tc: TraceContext): Future[UnavailablePartiesStore] =
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[UnavailablePartiesStore] = {
+    val protectedPartiesWithDso = config.protectedPartyIds + dsoStore.dsoPartyId
     if (config.parameters.enabledFeatures.enablePersistedUnavailableParties) {
       implicit val closeContext: CloseContext = CloseContext(retryProvider)
       participantAdminConnection.getParticipantId().flatMap { participantId =>
@@ -217,17 +218,26 @@ trait NodeInitializerUtil extends NamedLogging with Spanning with SynchronizerNo
             party = dsoStore.key.dsoParty,
             participant = participantId,
             key = Map("svParty" -> dsoStore.key.svParty.toProtoPrimitive),
+            userVersion = config.unavailablePartiesStoreDescriptorUserVersion,
           ),
           storage,
           config.unavailablePartiesBackoffParameters.baseIgnoreDuration,
           config.unavailablePartiesBackoffParameters.maxIgnoreDuration,
           clock,
+          protectedPartiesWithDso,
           loggerFactory,
-        )
+          config.unavailablePartiesBackoffParameters.baseIgnoreDurationJitter,
+        ).flatMap(store => store.syncWithConfig(config.automation.ignoredPartyIds).map(_ => store))
       }
     } else {
-      Future.successful(new InMemoryUnavailablePartiesStore(config.automation.ignoredPartyIds))
+      Future.successful(
+        new InMemoryUnavailablePartiesStore(
+          config.automation.ignoredPartyIds,
+          protectedPartiesWithDso,
+        )
+      )
     }
+  }
 
   protected def newDsoPartyHosting(
       dsoParty: PartyId
@@ -306,7 +316,7 @@ trait NodeInitializerUtil extends NamedLogging with Spanning with SynchronizerNo
                     sys.error("Initial round should already be set when doing an LSU")
                 }
               case None =>
-                logger.debug(
+                logger.info(
                   "No SV onboarding config was found, setting the initial round to 0."
                 )
                 setInitialRound(connection, 0L)

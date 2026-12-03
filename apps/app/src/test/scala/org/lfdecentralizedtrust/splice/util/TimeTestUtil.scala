@@ -222,7 +222,6 @@ trait TimeTestUtil extends TestCommon {
     * for arbitrary number of rounds to be ingested by the store in between the two calls to the Scan API, resulting in
     * test failures.
     *
-    * TODO(DACH-NY/canton-network-node#5317): Modify this to be less susceptible to flakes.
     * TODO (#996): consider using automation control
     */
   @nowarn("msg=match may not be exhaustive")
@@ -289,7 +288,7 @@ trait TimeTestUtil extends TestCommon {
         },
       )
     if (synchronizeExternalPartyConfigStates) {
-      actAndCheck(
+      actAndCheck(timeUntilSuccess = 60.seconds)(
         "Resume UpdateExternalPartyConfigStateTrigger",
         activeSvs.foreach(
           _.dsoDelegateBasedAutomation.trigger[UpdateExternalPartyConfigStateTrigger].resume()

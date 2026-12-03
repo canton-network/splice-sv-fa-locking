@@ -272,7 +272,7 @@ tests:
             secretName: custom-pg-secret
             databaseName: custom_bft_db
             user: custom-user
-            initImageName: "postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6"
+            initImageName: "postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
     documentSelector:
       path: kind
       value: Deployment
@@ -308,7 +308,7 @@ tests:
           path: spec.template.spec.initContainers[1]
           content:
             name: pg-init-bft-driver
-            image: postgres:18.6-trixie@sha256:edb0c08dc33befd0262ab3b5cf1c4f3f8cfd8b09e88c05b45adee29d6761ddb6
+            image: postgres:18.7-trixie@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
             env:
               - name: PGPASSWORD
                 valueFrom:
@@ -318,7 +318,6 @@ tests:
 
   - it: "allows setting sequencer image and initImages"
     set:
-      sequencer.driver.type: "cantonbft"
       imageRepo: "secure-registry.example.com"
       sequencer.imageName: "custom-standard-sequencer"
       sequencer.persistence.initImageName: "secure-registry.example.com/postgres:18-primary"
@@ -341,7 +340,6 @@ tests:
 
   - it: "allows overriding sequencer base database password with raw strings"
     set:
-      sequencer.driver.type: "cantonbft"
       sequencer.driver.address: "mock-driver-address"
       sequencer.persistence.secretOverrides.postgresPassword: "vault:kv/data/sequencer/postgres-password"
     documentSelector:
@@ -360,7 +358,6 @@ tests:
 
   - it: "allows overriding bft driver database password with raw strings"
     set:
-      sequencer.driver.type: "cantonbft"
       sequencer.driver.externalAddress: "sequencer.example.com"
       sequencer.driver.externalPort: 5010
       sequencer.driver.persistence:
@@ -574,11 +571,4 @@ tests:
           content:
             name: ADDITIONAL_CONFIG_HTTP_HEALTH_SERVER
             value: canton.sequencers.sequencer.monitoring.http-health-server.port = 5071
-
-  - it: "fails when the sequencer driver type is not cantonbft"
-    set:
-      sequencer.driver.type: "cometbft"
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/sequencer/driver/type': value must be 'cantonbft'"
 
