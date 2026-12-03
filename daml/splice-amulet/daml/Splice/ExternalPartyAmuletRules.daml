@@ -414,160 +414,167 @@ amulet_transferFactoryV1_transferImpl this actors arg = do
   unless (transfer.receiver == specialAccountOwnerStubV1) $
     ensureNoAccountMeta "transfer" "receiver" transfer.meta
 
-  if | transfer.receiver == lockManagerParty ->
-        governanceLock_transferFactoryV1_transferImpl this.dso actors arg configStateCid configState
-     | transfer.receiver == trafficPurchaseReceiver -> do
-        checkActors actors [[transfer.sender]]
-        validateAmountAndInputHoldingCids
-        purchaseMemo <- assertParsed parseTrafficPurchaseMemo (reasonFromMeta transfer.meta)
-        trafficConfig <- case trafficPurchaseConfigFromConfigState configState of
-          None -> fail "The referenced ExternalPartyConfigState carries no traffic purchase configuration"
-          Some trafficConfig -> pure trafficConfig
+  let
+   handleLockManagerParty = governanceLock_transferFactoryV1_transferImpl this.dso actors arg configStateCid configState
+
+   handleTrafficPurchaseReceiver = do
+    checkActors actors [[transfer.sender]]
+    validateAmountAndInputHoldingCids
+    purchaseMemo <- assertParsed parseTrafficPurchaseMemo (reasonFromMeta transfer.meta)
+    trafficConfig <- case trafficPurchaseConfigFromConfigState configState of
+      None -> fail "The referenced ExternalPartyConfigState carries no traffic purchase configuration"
+      Some trafficConfig -> pure trafficConfig
+    paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
+    csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
+    require "Traffic price must be positive" (trafficConfig.trafficPrice > 0.0)
+    burnRewardPolicy <-
+      if purchaseMemo.forfeitValidatorRewardCoupon
+        then pure SkipValidatorRewardCoupon
+        else do
+          optOpenRoundCid <- lookupFromContextU @(ContractId OpenMiningRound) arg.extraArgs.context openRoundContextKey
+          openRoundCid <- case optOpenRoundCid of
+            None -> fail $
+              "Traffic purchase needs an OpenMiningRound under the choice context key " <> openRoundContextKey <>
+              " to issue the validator reward coupon; set forfeit-validator-reward-coupon=true in the memo to purchase without it"
+            Some cid -> pure cid
+          openRound <- fetchChecked (ForDso dso) openRoundCid
+          assertDeadlineExceeded "openRound.opensAt" openRound.opensAt
+          pure (IssueValidatorRewardCoupon openRound.round)
+    let trafficCostUsd = transfer.amount * csum.amuletPrice
+        trafficAmount = floor (trafficCostUsd * 1e6 / trafficConfig.trafficPrice)
+    -- The memo's synchronizer selects the kind of purchase, not the choice context, which one SV's
+    -- Scan provides. Only a paymaster's purchase for its dedicated synchronizer takes the dedicated
+    -- synchronizer from the choice context, and may give its activity weights in the memo.
+    optPaymasterTrafficPurchase <-
+      if purchaseMemo.synchronizerId `elem` trafficConfig.supportedSynchronizerIds
+        then do
+          when (isSome purchaseMemo.appActivityWeight || isSome purchaseMemo.assetActivityWeight) $
+            failWithStatus (mkActivityWeightWithoutPaymasterFailure purchaseMemo.appActivityWeight purchaseMemo.assetActivityWeight)
+          pure None
+        else do
+          optDedicatedSynchronizerCid <-
+            lookupFromContextU @(ContractId DedicatedSynchronizer) arg.extraArgs.context dedicatedSynchronizerContextKey
+          pure $ fmap
+            (\dedicatedSynchronizerCid -> PaymasterTrafficPurchase with
+              dedicatedSynchronizerCid
+              optAppActivityWeight = purchaseMemo.appActivityWeight
+              optAssetActivityWeight = purchaseMemo.assetActivityWeight)
+            optDedicatedSynchronizerCid
+    paymaster <- fetchOptPaymasterPurchaseReceipt dso trafficConfig transfer.sender purchaseMemo.synchronizerId trafficAmount optPaymasterTrafficPurchase
+    let purchase = MemberTrafficPurchase with
+          provider = transfer.sender
+          memberId = purchaseMemo.memberId
+          synchronizerId = purchaseMemo.synchronizerId
+          migrationId = purchaseMemo.migrationId
+          trafficAmount
+          paymaster
+    inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+    result <- buyMemberTraffic (toInterfaceContractId configStateCid) csum trafficConfig purchase
+      (transfer.amount, trafficCostUsd) inputs
+      burnRewardPolicy
+    pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+      senderChangeCids = toInterfaceContractId <$> optionalToList result.transferResult.senderChangeAmulet
+      output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+        receiverHoldingCids = []
+      meta = result.meta
+
+   handleSpecialAccountOwnerStubV1 = do
+    case checkCip112BurnReceiver transfer.meta of
+      Left err -> fail err
+      Right () -> pure ()
+    -- meta: apart from the burn memo, the reason must not look like the memo of another special transfer
+    unless (reasonFromMeta transfer.meta == cip112BurnMemo) $ do
+      require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
+      require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
+    paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
+    csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
+    inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+    -- no validator reward coupon, as it would allow minting the burned amount again
+    (result, meta) <- splitAndBurn' (toInterfaceContractId configStateCid) csum transfer.sender transfer.amount inputs
+      (cip112BurnReason transfer.meta)
+      SkipValidatorRewardCoupon
+    pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+      senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
+      output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+        receiverHoldingCids = []
+      meta
+
+   handleOtherReceiver = do
+    checkActors actors [[transfer.sender], [transfer.sender, transfer.receiver]]
+    validateAmountAndInputHoldingCids
+    -- meta: the reason must not look like a CIP memo, e.g. the memo of a governance lock
+    require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
+    -- meta: the reason must not look like a Splice memo, e.g. the memo of a traffic purchase
+    require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
+
+    case optPreapprovalCid of
+      _ | transfer.receiver `elem` actors -> do
+        -- self-transfer or sender+receiver authorized
         paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
-        csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
-        require "Traffic price must be positive" (trafficConfig.trafficPrice > 0.0)
-        burnRewardPolicy <-
-          if purchaseMemo.forfeitValidatorRewardCoupon
-            then pure SkipValidatorRewardCoupon
-            else do
-              optOpenRoundCid <- lookupFromContextU @(ContractId OpenMiningRound) arg.extraArgs.context openRoundContextKey
-              openRoundCid <- case optOpenRoundCid of
-                None -> fail $
-                  "Traffic purchase needs an OpenMiningRound under the choice context key " <> openRoundContextKey <>
-                  " to issue the validator reward coupon; set forfeit-validator-reward-coupon=true in the memo to purchase without it"
-                Some cid -> pure cid
-              openRound <- fetchChecked (ForDso dso) openRoundCid
-              assertDeadlineExceeded "openRound.opensAt" openRound.opensAt
-              pure (IssueValidatorRewardCoupon openRound.round)
-        let trafficCostUsd = transfer.amount * csum.amuletPrice
-            trafficAmount = floor (trafficCostUsd * 1e6 / trafficConfig.trafficPrice)
-        -- The memo's synchronizer selects the kind of purchase, not the choice context, which one SV's
-        -- Scan provides. Only a paymaster's purchase for its dedicated synchronizer takes the dedicated
-        -- synchronizer from the choice context, and may give its activity weights in the memo.
-        optPaymasterTrafficPurchase <-
-          if purchaseMemo.synchronizerId `elem` trafficConfig.supportedSynchronizerIds
-            then do
-              when (isSome purchaseMemo.appActivityWeight || isSome purchaseMemo.assetActivityWeight) $
-                failWithStatus (mkActivityWeightWithoutPaymasterFailure purchaseMemo.appActivityWeight purchaseMemo.assetActivityWeight)
-              pure None
-            else do
-              optDedicatedSynchronizerCid <-
-                lookupFromContextU @(ContractId DedicatedSynchronizer) arg.extraArgs.context dedicatedSynchronizerContextKey
-              pure $ fmap
-                (\dedicatedSynchronizerCid -> PaymasterTrafficPurchase with
-                  dedicatedSynchronizerCid
-                  optAppActivityWeight = purchaseMemo.appActivityWeight
-                  optAssetActivityWeight = purchaseMemo.assetActivityWeight)
-                optDedicatedSynchronizerCid
-        paymaster <- fetchOptPaymasterPurchaseReceipt dso trafficConfig transfer.sender purchaseMemo.synchronizerId trafficAmount optPaymasterTrafficPurchase
-        let purchase = MemberTrafficPurchase with
-              provider = transfer.sender
-              memberId = purchaseMemo.memberId
-              synchronizerId = purchaseMemo.synchronizerId
-              migrationId = purchaseMemo.migrationId
-              trafficAmount
-              paymaster
         inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-        result <- buyMemberTraffic (toInterfaceContractId configStateCid) csum trafficConfig purchase
-          (transfer.amount, trafficCostUsd) inputs
-          burnRewardPolicy
-        pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-          senderChangeCids = toInterfaceContractId <$> optionalToList result.transferResult.senderChangeAmulet
-          output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
-            receiverHoldingCids = []
-          meta = result.meta
-     | transfer.receiver == specialAccountOwnerStubV1 -> do
-        case checkCip112BurnReceiver transfer.meta of
-          Left err -> fail err
-          Right () -> pure ()
-        -- meta: apart from the burn memo, the reason must not look like the memo of another special transfer
-        unless (reasonFromMeta transfer.meta == cip112BurnMemo) $ do
-          require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
-          require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
-        paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
-        csum <- summarizeAndValidateExternalPartyContext paymentContext dso transfer.sender
-        inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-        -- no validator reward coupon, as it would allow minting the burned amount again
-        (result, meta) <- splitAndBurn' (toInterfaceContractId configStateCid) csum transfer.sender transfer.amount inputs
-          (cip112BurnReason transfer.meta)
-          SkipValidatorRewardCoupon
+        result <- executeExternalPartyTransfer dso paymentContext Transfer with
+          sender = transfer.sender
+          provider = transfer.sender
+          inputs
+          outputs = [ TransferOutput with
+            receiver = transfer.receiver
+            amount = transfer.amount
+            receiverFeeRatio = 0.0
+            lock = None
+            meta = Some transfer.meta]
+          beneficiaries = None
         pure Api.Token.TransferInstructionV1.TransferInstructionResult with
           senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
           output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
-            receiverHoldingCids = []
+            receiverHoldingCids = createdAmuletToHolding <$> result.createdAmulets
+          meta = fromOptional emptyMetadata result.meta
+
+      None -> do
+        -- prepare a two-step transfer
+        let twoStepTransfer = standardTransferToTwoStepTransfer arg.transfer
+        let requestedAt = arg.transfer.requestedAt
+        paymentContext <- unfeaturedPaymentContextFromChoiceContext dso extraArgs.context
+        (lockedAmulet, senderChangeCids, meta) <- prepareTwoStepTransfer twoStepTransfer requestedAt arg.transfer.inputHoldingCids paymentContext
+        -- create the transfer instruction tracking this locked amulet
+        transferInstructionCid <- toInterfaceContractId <$> create AmuletTransferInstruction with
+          transfer = arg.transfer with
+            inputHoldingCids = [toInterfaceContractId lockedAmulet] -- report the locked holding backing the transfer
+          lockedAmulet
+        -- return result
+        pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+          senderChangeCids
+          output = Api.Token.TransferInstructionV1.TransferInstructionResult_Pending
+            with
+              transferInstructionCid
           meta
-     | otherwise -> do
-        checkActors actors [[transfer.sender], [transfer.sender, transfer.receiver]]
-        validateAmountAndInputHoldingCids
-        -- meta: the reason must not look like a CIP memo, e.g. the memo of a governance lock
-        require "Transfer reason must not start with a cip-<number>/memo prefix" (not $ reasonIsCipMemo transfer.meta)
-        -- meta: the reason must not look like a Splice memo, e.g. the memo of a traffic purchase
-        require "Transfer reason must not start with a splice/memo prefix" (not $ reasonIsSpliceMemo transfer.meta)
 
-        case optPreapprovalCid of
-          _ | transfer.receiver `elem` actors -> do
-            -- self-transfer or sender+receiver authorized
-            paymentContext <- unfeaturedPaymentContextFromChoiceContext dso arg.extraArgs.context
-            inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-            result <- executeExternalPartyTransfer dso paymentContext Transfer with
-              sender = transfer.sender
-              provider = transfer.sender
-              inputs
-              outputs = [ TransferOutput with
-                receiver = transfer.receiver
-                amount = transfer.amount
-                receiverFeeRatio = 0.0
-                lock = None
-                meta = Some transfer.meta]
-              beneficiaries = None
-            pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-              senderChangeCids = toInterfaceContractId <$> optionalToList result.senderChangeAmulet
-              output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
-                receiverHoldingCids = createdAmuletToHolding <$> result.createdAmulets
-              meta = fromOptional emptyMetadata result.meta
+      Some preapprovalCid -> do
+        -- use a payment context with featuring so the preapproval provider can be featured
+        paymentContext <- externalPartyTransferFromChoiceContext dso extraArgs.context
+        -- execute a direct transfer
+        inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
+        result <- exercise preapprovalCid TransferPreapproval_SendV2
+          with
+            sender = transfer.sender
+            context = paymentContext
+            inputs
+            amount = transfer.amount
+            description =
+              -- TODO(tech-debt): remove this once we are sure everybody parses the metadata in the `TransferEventsV2.EventLog_HoldingsChange` and the reason field is no longer needed
+              TextMap.lookup reasonMetaKey transfer.meta.values
+            meta = Some transfer.meta
 
-          None -> do
-            -- prepare a two-step transfer
-            let twoStepTransfer = standardTransferToTwoStepTransfer arg.transfer
-            let requestedAt = arg.transfer.requestedAt
-            paymentContext <- unfeaturedPaymentContextFromChoiceContext dso extraArgs.context
-            (lockedAmulet, senderChangeCids, meta) <- prepareTwoStepTransfer twoStepTransfer requestedAt arg.transfer.inputHoldingCids paymentContext
-            -- create the transfer instruction tracking this locked amulet
-            transferInstructionCid <- toInterfaceContractId <$> create AmuletTransferInstruction with
-              transfer = arg.transfer with
-                inputHoldingCids = [toInterfaceContractId lockedAmulet] -- report the locked holding backing the transfer
-              lockedAmulet
-            -- return result
-            pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-              senderChangeCids
-              output = Api.Token.TransferInstructionV1.TransferInstructionResult_Pending
-                with
-                  transferInstructionCid
-              meta
+        -- return result
+        pure Api.Token.TransferInstructionV1.TransferInstructionResult with
+          senderChangeCids = toInterfaceContractId <$> optionalToList result.result.senderChangeAmulet
+          output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
+            receiverHoldingCids = createdAmuletToHolding <$> result.result.createdAmulets
+          meta = result.meta
 
-          Some preapprovalCid -> do
-            -- use a payment context with featuring so the preapproval provider can be featured
-            paymentContext <- externalPartyTransferFromChoiceContext dso extraArgs.context
-            -- execute a direct transfer
-            inputs <- holdingToTransferInputs (ForOwner with dso; owner = transfer.sender) transfer.inputHoldingCids
-            result <- exercise preapprovalCid TransferPreapproval_SendV2
-              with
-                sender = transfer.sender
-                context = paymentContext
-                inputs
-                amount = transfer.amount
-                description =
-                  -- TODO(tech-debt): remove this once we are sure everybody parses the metadata in the `TransferEventsV2.EventLog_HoldingsChange` and the reason field is no longer needed
-                  TextMap.lookup reasonMetaKey transfer.meta.values
-                meta = Some transfer.meta
-
-            -- return result
-            pure Api.Token.TransferInstructionV1.TransferInstructionResult with
-              senderChangeCids = toInterfaceContractId <$> optionalToList result.result.senderChangeAmulet
-              output = Api.Token.TransferInstructionV1.TransferInstructionResult_Completed with
-                receiverHoldingCids = createdAmuletToHolding <$> result.result.createdAmulets
-              meta = result.meta
-
+  if | transfer.receiver == lockManagerParty -> handleLockManagerParty
+     | transfer.receiver == trafficPurchaseReceiver -> handleTrafficPurchaseReceiver
+     | transfer.receiver == specialAccountOwnerStubV1 -> handleSpecialAccountOwnerStubV1
+     | otherwise -> handleOtherReceiver
 
 -- Token standard allocation factories
 --------------------------------------
