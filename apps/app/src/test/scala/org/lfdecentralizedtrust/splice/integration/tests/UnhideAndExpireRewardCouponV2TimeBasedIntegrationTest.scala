@@ -540,7 +540,7 @@ class UnhideAndExpireRewardCouponV2TimeBasedIntegrationTest
             java.util.Optional.empty(),
             java.util.Optional.empty(),
             java.util.Optional.empty(),
-            java.util.Optional.of(false),
+            java.util.Optional.empty(),
           ).create,
         ),
     )(
