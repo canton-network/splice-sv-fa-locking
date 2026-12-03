@@ -376,7 +376,9 @@ class HttpTokenStandardTransferInstructionHandler(
               s"TransferFactory_Transfer for governance lock $target",
               target,
               requireLock = false,
-              requireLockedAmulet = vestingLockIsNotExpired(target.specification),
+              // Best-effort disclosure; the owner does not need the LockedAmulet, and a missing
+              // one shouldn't fail the factory lookup
+              requireLockedAmulet = false,
               proposalLockedAmulet = None,
               store,
               contractFetcher,
