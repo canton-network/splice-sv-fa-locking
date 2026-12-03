@@ -582,7 +582,7 @@ class DbScanVerdictStore(
       }
       ensureResult <- insertAppActivityRecordsDBIO(
         resolvedAppActivityRecords,
-        items.head._1.recordTime.toMicros,
+        items.head._1.recordTime,
         hasTrafficSummaries,
         firstActiveRoundO,
         lastArchivedRoundO,
@@ -636,14 +636,14 @@ class DbScanVerdictStore(
 
   private def insertAppActivityRecordsDBIO(
       items: Seq[AppAndAssetActivityRecordT],
-      firstRecordTimeMicros: Long,
+      firstRecordTime: CantonTimestamp,
       hasTrafficSummaries: Boolean,
       firstActiveRoundO: Option[Long],
       lastArchivedRoundO: Option[Long],
   )(implicit tc: TraceContext): DBIO[Option[DbActivityRecordMetaStore.MetaCheckResult]] =
     appActivityRecordStore.insertAppActivityRecordsDBIO(
       items,
-      firstRecordTimeMicros,
+      firstRecordTime,
       hasTrafficSummaries,
       firstActiveRoundO,
       lastArchivedRoundO,
