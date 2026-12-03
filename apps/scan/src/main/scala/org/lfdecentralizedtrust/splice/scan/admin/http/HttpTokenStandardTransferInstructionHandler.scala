@@ -512,8 +512,9 @@ class HttpTokenStandardTransferInstructionHandler(
         discloseLocks: Boolean,
         proposalLockedAmulet: Option[splice.amulet.LockedAmulet.ContractId] = None,
     ) =
-      // Only proposal acceptance moves the locks and calls this with `requireLockedAmulet=true`;
-      // reject and withdraw just archive the proposal
+      // Proposal acceptance moves the locks and calls this with `requireLockedAmulet=true`;
+      // reject and withdraw requires the locked amulet when the proposal itself holds it and the
+      // target governance lock is not an expired vesting lock
       if (requireLockedAmulet)
         util.ChoiceContextBuilder.getGovernanceLockProposalContext[
           DisclosedContract,
@@ -531,7 +532,11 @@ class HttpTokenStandardTransferInstructionHandler(
           newBuilder,
         )
       else
-        getGovernanceLockContext(tpe, proposalLockedAmulet, false)
+        getGovernanceLockContext(
+          tpe,
+          proposalLockedAmulet,
+          proposalLockedAmulet.isDefined && vestingLockIsNotExpired(key.specification),
+        )
 
     contractFetcher
       .lookupGenericContractById(new ContractId(transferInstructionId))
