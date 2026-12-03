@@ -172,6 +172,8 @@ class CryptoHashEquivalenceIntegrationTest extends IntegrationTest with WalletTe
         extraActivityRecordStore,
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
         isFirstSv = false,
+        // TODO(#249): pinned off until dfordivam's extra-activity ingestion pipeline PR lands.
+        extraReady = false,
         loggerFactory,
       )
       rewardsStore = new DbScanAppRewardsStore(

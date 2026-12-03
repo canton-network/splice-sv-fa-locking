@@ -989,6 +989,8 @@ class DbAppActivityRecordStoreTest
         extraActivityRecordStore,
         versions,
         isFirstSv,
+        // TODO(#249): pinned off until dfordivam's extra-activity ingestion pipeline PR lands.
+        extraReady = false,
         loggerFactory,
       )
       val store = new DbAppActivityRecordStore(
@@ -1041,6 +1043,8 @@ class DbAppActivityRecordStoreTest
         extraActivityRecordStore,
         DbActivityRecordMetaStore.IngestionVersions(1, 0),
         isFirstSv,
+        // TODO(#249): pinned off until dfordivam's extra-activity ingestion pipeline PR lands.
+        extraReady = false,
         loggerFactory,
       )
       val appStore = new DbAppActivityRecordStore(

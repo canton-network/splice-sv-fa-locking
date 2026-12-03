@@ -397,6 +397,9 @@ class ScanApp(
           config.activityIngestionUserVersion.fold(0)(_.toInt),
         ),
         config.isFirstSv,
+        // TODO(#249): pinned off until dfordivam's extra-activity ingestion
+        // pipeline PR replaces this with a `clock.now >= switchoverTime` check.
+        extraReady = false,
         loggerFactory,
       )
       appActivityRecordStore = new DbAppActivityRecordStore(

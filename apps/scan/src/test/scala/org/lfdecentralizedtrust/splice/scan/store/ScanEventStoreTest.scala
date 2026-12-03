@@ -1209,6 +1209,8 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
       extraActivityRecordStore,
       DbActivityRecordMetaStore.IngestionVersions(1, 0),
       isFirstSv = false,
+      // TODO(#249): pinned off until dfordivam's extra-activity ingestion pipeline PR lands.
+      extraReady = false,
       loggerFactory,
     )
     new DbScanVerdictStore(
