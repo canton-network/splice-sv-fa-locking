@@ -296,10 +296,8 @@ object ChoiceContextBuilder {
         notFound(s"No GovernanceLock with key $key found for $description")
       lockedAmuletCids = locks.map(_.payload.lockedAmulet) ++ proposalLockedAmulet
       lockedAmulets <- NonEmpty.from(lockedAmuletCids) match {
-        case Some(lockedAmulets) =>
-          fetcher.lookupContractsById(amulet.LockedAmulet.COMPANION)(
-            locks.map(_.payload.lockedAmulet) ++ proposalLockedAmulet
-          )
+        case Some(lockedAmuletCids) =>
+          fetcher.lookupContractsById(amulet.LockedAmulet.COMPANION)(lockedAmuletCids)
         case None => Future.successful(Seq.empty)
       }
       found = lockedAmulets.map(_.contractId.contractId).toSet
