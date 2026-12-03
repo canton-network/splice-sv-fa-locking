@@ -35,9 +35,6 @@ import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
 trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
-  private val lockCipPrefix = "cip-127"
-  private val lockMemoPrefix = s"$lockCipPrefix/memo:"
-
   // Same as `defaultGovernanceLockMinimumLockAmount` in Daml.
   protected val minimumLockAmount = BigDecimal(10000.0)
 
@@ -189,7 +186,7 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       )
 
   private def makeLockMemo(entries: List[(String, String)]): String =
-    lockMemoPrefix + entries.map { case (k, v) => s"$k=$v" }.mkString("&")
+    GovernanceLockUtil.memoPrefix + entries.map { case (k, v) => s"$k=$v" }.mkString("&")
 
   private def commonLockMemoEntries(
       lockKind: GovernanceLockUtil.LockKind,
