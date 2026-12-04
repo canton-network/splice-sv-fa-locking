@@ -113,6 +113,7 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       unlockControllers: Option[Seq[Seq[String]]],
       substitutionControllers: Option[Seq[Seq[String]]],
       vestingControllers: Option[Seq[Seq[String]]],
+      featuredAppProviderIsObserver: Option[Boolean],
   ): gl.GovernanceLock =
     new gl.GovernanceLock(
       dso,
@@ -122,12 +123,14 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       spec(kind, vesting, unlockControllers, substitutionControllers, vestingControllers),
       Optional.empty(),
       Instant.EPOCH,
+      featuredAppProviderIsObserver.map(Boolean.box).toJava,
     )
 
   private def substitution(
       kind: gl.GovernanceLockKind,
       vesting: Boolean,
-      proposers: NonEmptyList[String],
+      owner: String,
+      proposers: Option[NonEmptyList[String]],
       unlockControllers: Option[Seq[Seq[String]]],
       substitutionControllers: Option[Seq[Seq[String]]],
       vestingControllers: Option[Seq[Seq[String]]],
@@ -138,13 +141,13 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
         targetOwner,
         spec(kind, vesting, unlockControllers, substitutionControllers, vestingControllers),
       ),
-      proposers.head,
+      owner,
       new java.math.BigDecimal(10),
       Optional.empty(),
       Instant.EPOCH,
       Instant.EPOCH,
       Optional.empty(),
-      Optional.of(proposers.toList.asJava),
+      proposers.map(_.toList.asJava).toJava,
       Optional.empty(),
       Optional.empty(),
     )
@@ -234,22 +237,28 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
 
         Seq(owner, provider).foreach { owner =>
           Seq(true, false).foreach { sv =>
-            val (kind, expectedProvider) =
-              if (sv) (superValidator, None) else (featuredApp, Some(provider))
+            Seq(None, Some(true), Some(false)).foreach { featuredAppProviderIsObserver =>
+              val (kind, expectedProvider) = (sv, featuredAppProviderIsObserver) match {
+                case (true, _) => (superValidator, None)
+                case (false, Some(false)) => (featuredApp, None)
+                case (false, None | Some(true)) => (featuredApp, Some(provider))
+              }
 
-            Seq(true, false).foreach { vesting =>
-              withClue(s"owner: $owner, sv: $sv, vesting: $vesting") {
-                glu.governanceLockInformees(
-                  lock(
-                    kind,
-                    vesting,
-                    owner,
-                    unlockControllers,
-                    substitutionControllers,
-                    vestingControllers,
-                  )
-                ) shouldBe
-                  (Seq(owner) ++ expectedProvider ++ expectedCustomControllers(vesting)).distinct
+              Seq(true, false).foreach { vesting =>
+                withClue(s"owner: $owner, sv: $sv, vesting: $vesting") {
+                  glu.governanceLockInformees(
+                    lock(
+                      kind,
+                      vesting,
+                      owner,
+                      unlockControllers,
+                      substitutionControllers,
+                      vestingControllers,
+                      featuredAppProviderIsObserver,
+                    )
+                  ) shouldBe
+                    (Seq(owner) ++ expectedProvider ++ expectedCustomControllers(vesting)).distinct
+                }
               }
             }
           }
@@ -265,13 +274,17 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
           else getControllers(substitutionControllers)
 
         Seq(
-          NonEmptyList.one(owner),
-          NonEmptyList.one(targetOwner),
-          NonEmptyList.of(owner, targetOwner, alice, bob, charlie),
+          None,
+          Some(NonEmptyList.one(owner)),
+          Some(NonEmptyList.one(targetOwner)),
+          Some(NonEmptyList.of(owner, targetOwner, alice, bob, charlie)),
         ).foreach { proposers =>
           Seq(true, false).foreach { sv =>
-            val (kind, expectedProvider) =
-              if (sv) (superValidator, None) else (featuredApp, Some(provider))
+            val (kind, expectedProvider) = (sv, proposers) match {
+              case (true, _) => (superValidator, None)
+              case (false, Some(_)) => (featuredApp, None)
+              case (false, None) => (featuredApp, Some(provider))
+            }
 
             Seq(true, false).foreach { vesting =>
               withClue(s"proposers: $proposers, sv: $sv, vesting: $vesting") {
@@ -279,15 +292,16 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
                   substitution(
                     kind,
                     vesting,
+                    owner,
                     proposers,
                     unlockControllers,
                     substitutionControllers,
                     vestingControllers,
                   )
                 ) shouldBe
-                  (Seq(proposers.head, targetOwner) ++
+                  (Seq(owner, targetOwner) ++
                     expectedProvider ++
-                    proposers.tail ++
+                    proposers.fold(List.empty[String])(_.toList) ++
                     expectedCustomControllers(vesting)).distinct
               }
             }
@@ -344,14 +358,11 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
 
       Seq(owner, charlie).foreach { proposer =>
         Seq(true, false).foreach { sv =>
-          val (kind, expectedProvider) =
-            if (sv) (superValidator, None) else (featuredApp, Some(provider))
+          val kind = if (sv) superValidator else featuredApp
 
           withClue(s"proposer: $proposer, sv: $sv") {
             glu.unlockInformees(unlock(kind, List(proposer), unlockControllers)) shouldBe
-              (Seq(owner, proposer) ++
-                expectedProvider ++
-                expectedCustomControllers).distinct
+              (Seq(owner, proposer) ++ expectedCustomControllers).distinct
           }
         }
       }
@@ -364,14 +375,11 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
 
       Seq(owner, bob).foreach { proposer =>
         Seq(true, false).foreach { sv =>
-          val (kind, expectedProvider) =
-            if (sv) (superValidator, None) else (featuredApp, Some(provider))
+          val kind = if (sv) superValidator else featuredApp
 
           withClue(s"proposer: $proposer, sv: $sv") {
             glu.withdrawInformees(withdraw(kind, List(proposer), vestingControllers)) shouldBe
-              (Seq(owner, proposer) ++
-                expectedProvider ++
-                expectedCustomControllers).distinct
+              (Seq(owner, proposer) ++ expectedCustomControllers).distinct
           }
         }
       }

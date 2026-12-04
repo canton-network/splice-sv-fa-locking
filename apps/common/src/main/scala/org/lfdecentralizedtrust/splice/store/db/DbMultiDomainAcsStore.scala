@@ -407,7 +407,8 @@ final class DbMultiDomainAcsStore[TXE] private[db] (
       companion: C,
       unavailablePartiesStore: Option[UnavailablePartiesStore] = None,
       ignoredPartyFields: Seq[String] = Seq.empty,
-      ignoredPartyJsonPaths: Seq[String] = Seq.empty,
+      ignoredPartyArrayFields: Seq[String] = Seq.empty,
+      ignoredPartyArrayJsonPaths: Seq[String] = Seq.empty,
   )(implicit
       companionClass: ContractCompanion[C, TCid, T]
   ): ListExpiredContracts[TCid, T] = { (now, limit) => implicit traceContext =>
@@ -415,7 +416,7 @@ final class DbMultiDomainAcsStore[TXE] private[db] (
       ignoredPartiesFilter <- unavailablePartiesClause(
         unavailablePartiesStore,
         ignoredPartyFields.map(f => s"acs.create_arguments->>'$f'"),
-        ignoredPartyJsonPaths.map(createArgumentsJsonPathArray),
+        ignoredPartyArrayFields ++ ignoredPartyArrayJsonPaths.map(createArgumentsJsonPathArray),
       )
       _ <- waitUntilAcsIngested()
       result <- storage

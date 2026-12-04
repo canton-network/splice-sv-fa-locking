@@ -1467,11 +1467,13 @@ class DbSvDsoStore private (
             Seq(
               "create_arguments->>'owner'",
               "create_arguments->'target'->>'owner'",
-              // Holds the target lock's subject, so this also skips proposals whose
-              // featured app provider is unavailable. Never null, so it cannot drop rows.
-              "governance_lock_subject",
             ),
-            lockProposalControllersFields("target"),
+            lockProposalControllersFields("target") :+
+              // Holds the target lock's subject, so this also skips proposals whose featured app
+              // provider is unavailable. The presence of `proposers` is an indicator that the
+              // featured app right provider is not an observer of the contract, so the subject is
+              // not checked then.
+              makeGovernanceLockSubjectObserverArray("acs.create_arguments->>'proposers' is null"),
           )
           synchronizerId <- getDsoRules().map(_.domain)
           rows <- storage.query(
@@ -2249,8 +2251,9 @@ class DbSvDsoStore private (
         for {
           filterClause <- unavailablePartiesClause(
             unavailablePartiesStore,
-            Seq("acs.create_arguments->>'owner'", "acs.governance_lock_subject"),
-            allGovernanceLockControllersJsonPaths.map(createArgumentsJsonPathArray),
+            Seq("acs.create_arguments->>'owner'"),
+            allGovernanceLockControllersJsonPaths.map(createArgumentsJsonPathArray) :+
+              governanceLockSubjectObserverArray,
           )
           synchronizerId <- getDsoRules().map(_.domain)
           result <- storage.query(

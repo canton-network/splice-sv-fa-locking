@@ -776,6 +776,15 @@ trait SvDsoStore
     "$.specification.value.vestingControllers.controllers[*][*]",
   )
 
+  // The subject is only checked when the featured app provider is an observer.
+  protected def makeGovernanceLockSubjectObserverArray(isObserverCondition: String): String =
+    s"case when $isObserverCondition then jsonb_build_array(acs.governance_lock_subject) else '[]'::jsonb end"
+
+  protected val governanceLockSubjectObserverArray =
+    makeGovernanceLockSubjectObserverArray(
+      "acs.create_arguments->>'featuredAppProviderIsObserver' is distinct from 'false'"
+    )
+
   def listExpiredVestingLocks(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
   ): ListExpiredContracts[
@@ -786,7 +795,8 @@ trait SvDsoStore
       splice.governancelock.GovernanceLock.COMPANION,
       unavailablePartiesStore,
       ignoredPartyFields = Seq("owner"),
-      ignoredPartyJsonPaths = allGovernanceLockControllersJsonPaths,
+      ignoredPartyArrayFields = Seq(governanceLockSubjectObserverArray),
+      ignoredPartyArrayJsonPaths = allGovernanceLockControllersJsonPaths,
     )
 
   def listFeaturedAppRightsPastUnderlockDeadline(
