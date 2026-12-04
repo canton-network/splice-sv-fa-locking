@@ -540,6 +540,8 @@ case class SvAppBackendConfig(
     delegatelessAutomationProvisionalFeaturedAppLockConversionBatchSize: Int = 50,
     // How many featured app rights past their underlock deadline to archive per batch
     delegatelessAutomationFeaturedAppPermanentUnderlockBatchSize: Int = 100,
+    // How many featured app rights to sync `providerIsObserver` on per batch
+    delegatelessAutomationSyncFeaturedAppRightsProviderIsObserverBatchSize: Int = 100,
     // configuration to periodically take topology snapshots
     topologySnapshotConfig: Option[PeriodicBackupDumpConfig] = None,
     bftSequencerConnection: Boolean = true,

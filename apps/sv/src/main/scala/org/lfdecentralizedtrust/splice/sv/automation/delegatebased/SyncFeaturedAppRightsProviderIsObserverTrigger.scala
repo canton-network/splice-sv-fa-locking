@@ -1,0 +1,154 @@
+// Copyright (c) 2024 Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
+
+import cats.Monad
+import cats.syntax.foldable.*
+import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
+import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.tracing.TraceContext
+import com.digitalasset.canton.util.MonadUtil
+import io.opentelemetry.api.trace.Tracer
+import org.apache.pekko.stream.Materializer
+import org.lfdecentralizedtrust.splice.automation.{
+  PollingParallelTaskExecutionTrigger,
+  TaskOutcome,
+  TaskSuccess,
+  TriggerContext,
+}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
+import org.lfdecentralizedtrust.splice.environment.{DarResources, PackageIdResolver}
+import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
+import org.lfdecentralizedtrust.splice.store.PageLimit
+import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
+import org.lfdecentralizedtrust.splice.util.{
+  AssignedContract,
+  FeaturedAppRightUtil,
+  SwitchOverTimes,
+}
+
+import scala.concurrent.{ExecutionContext, Future}
+import scala.jdk.CollectionConverters.*
+
+import SyncFeaturedAppRightsProviderIsObserverTrigger.*
+
+/** Sync `providerIsObserver` on featured app rights based on
+  * `SwitchOverTimes.HideFeaturedAppRightFromProvider`.
+  *
+  * `providerIsObserver` is only set to `Some False` for providers that vet a splice-amulet version
+  * that supports it.
+  */
+class SyncFeaturedAppRightsProviderIsObserverTrigger(
+    svConfig: SvAppBackendConfig,
+    override protected val context: TriggerContext,
+    override protected val svTaskContext: SvTaskBasedTrigger.Context,
+)(implicit
+    override val ec: ExecutionContext,
+    mat: Materializer,
+    tracer: Tracer,
+) extends PollingParallelTaskExecutionTrigger[Task]
+    with SvTaskBasedTrigger[Task] {
+  private val store = svTaskContext.dsoStore
+  private val batchSize =
+    svConfig.delegatelessAutomationSyncFeaturedAppRightsProviderIsObserverBatchSize
+
+  private def providerShouldObserve(
+      dsoRules: AssignedContract[DsoRules.ContractId, DsoRules]
+  ): Boolean =
+    !SwitchOverTimes.hideFeaturedAppRightFromProvider(context.clock, dsoRules.payload)
+
+  // The provider needs a splice-amulet version that has `providerIsObserver`.
+  private def providerSupportsSync(right: Right)(implicit tc: TraceContext): Future[Boolean] =
+    svTaskContext.vettingLookupService
+      .lookupVettingState(
+        PartyId.tryFromProtoPrimitive(right.payload.provider),
+        PackageIdResolver.Package.SpliceAmulet,
+      )
+      .map(
+        _.exists(version =>
+          version >= DarResources.amulet_0_1_26.metadata.version &&
+            !svConfig.allIgnoredAmuletVersions.contains(version.toString)
+        )
+      )
+
+  private def getAndFilterRights()(implicit tc: TraceContext): Future[Seq[Right]] =
+    for {
+      dsoRules <- store.getDsoRules()
+      shouldObserve = providerShouldObserve(dsoRules)
+      allRights <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
+        shouldObserve,
+        PageLimit.tryCreate(context.config.parallelism * batchSize),
+      )
+      filteredRights <- MonadUtil.sequentialTraverseFilter(allRights)(right =>
+        providerSupportsSync(right).map(Option.when(_)(right))
+      )
+    } yield filteredRights
+
+  override protected def retrieveTasks()(implicit tc: TraceContext): Future[Seq[Task]] =
+    for {
+      syncSupport <- svTaskContext.packageVersionSupport
+        .supportsSyncFeaturedAppRightsProviderIsObserver(
+          Seq(store.key.svParty, store.key.dsoParty),
+          context.clock.now.minus(context.config.clockSkewAutomationDelay.asJava),
+        )
+      rights <- if (syncSupport.supported) getAndFilterRights() else Future.successful(Seq.empty)
+    } yield rights.grouped(batchSize).map(Task(_)).toSeq
+
+  private def isStaleRight(
+      right: Right,
+      dsoRules: AssignedContract[DsoRules.ContractId, DsoRules],
+  )(implicit tc: TraceContext): Future[Boolean] = {
+    val shouldObserve = providerShouldObserve(dsoRules)
+
+    Future
+      .successful(FeaturedAppRightUtil.providerIsObserver(right.payload) == shouldObserve)
+      .orM(store.multiDomainAcsStore.containsArchived(Seq(right.contractId)))
+      .orM(providerSupportsSync(right).map(!_))
+  }
+
+  override protected def isStaleTask(task: Task)(implicit tc: TraceContext): Future[Boolean] =
+    store.getDsoRules().flatMap(dsoRules => task.rights.forallM(isStaleRight(_, dsoRules)))
+
+  override protected def completeTaskAsDsoDelegate(task: Task, controller: String)(implicit
+      tc: TraceContext
+  ): Future[TaskOutcome] =
+    for {
+      dsoRules <- store.getDsoRules()
+      filteredRights <- MonadUtil.sequentialTraverseFilter(task.rights)(right =>
+        isStaleRight(right, dsoRules).map(stale => Option.when(!stale)(right))
+      )
+      cmd = dsoRules.exercise(
+        _.exerciseDsoRules_SyncFeaturedAppRightsProviderIsObserver(
+          filteredRights.map(_.contractId).asJava,
+          controller,
+        )
+      )
+      _ <- svTaskContext
+        .connection(SpliceLedgerConnectionPriority.Low)
+        .submit(Seq(store.key.svParty), Seq(store.key.dsoParty), cmd)
+        .noDedup
+        .withSynchronizerId(dsoRules.domain)
+        .yieldUnit()
+    } yield TaskSuccess(
+      s"Synced featured app rights, providerShouldObserve = ${providerShouldObserve(dsoRules)}:" +
+        filteredRights
+          .map(right => s"${right.contractId} (provider ${right.payload.provider})")
+          .mkString(", ")
+    )
+}
+
+object SyncFeaturedAppRightsProviderIsObserverTrigger {
+  type Right = AssignedContract[FeaturedAppRight.ContractId, FeaturedAppRight]
+
+  final case class Task(rights: Seq[Right]) extends PrettyPrinting {
+    override def pretty: Pretty[this.type] = prettyOfClass(param("rights", _.rights))
+  }
+
+  // Syntax for lazy boolean-or computations
+  final implicit class OrMSyntax[F[_]](private val fBool: F[Boolean]) extends AnyVal {
+    final def orM(other: => F[Boolean])(implicit F: Monad[F]): F[Boolean] =
+      F.flatMap(fBool)(b => if (b) F.pure(b) else other)
+  }
+}
