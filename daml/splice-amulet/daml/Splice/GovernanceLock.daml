@@ -43,6 +43,9 @@ module Splice.GovernanceLock (
   -- * Lock operations
   governanceLock_lockForGovernance_impl,
   fetchAndMergeGovernanceLocks,
+  TopUpFunds(..),
+  SvRewardCouponTopUpArgs(..),
+  fetchAndMergeGovernanceLocksWithTopUp,
 
   -- * Lock memo
   dataFromText,
@@ -111,12 +114,14 @@ import Splice.AmuletConfig (GovernanceLockConfig, governanceLockFeaturedAppLockV
 import Splice.AmuletRules
 import Splice.Api.Token.HoldingV1 (Holding)
 import Splice.Api.Token.MetadataV1
+import Splice.Api.Token.TransferEventsV2 as TransferEventsV2
 import Splice.Api.Token.TransferInstructionV1 qualified as V1
 import Splice.Api.Token.TransferInstructionV2 qualified as V2
 import Splice.Expiry hiding (maxTime)
 import Splice.ExternalPartyConfigState
 import Splice.Fees (relTimeToDays, relTimeToSeconds)
 import Splice.GovernanceLock.Controllers
+import Splice.Round
 import Splice.TokenStandard.Utils hiding (require, require', reasonMetaKey)
 import Splice.TokenStandard.Utils.Internal.Conversions (encodeRelTime, encodeTime)
 import Splice.Types
@@ -504,15 +509,35 @@ createMergedGovernanceLock forOwner@ForOwner{..} specification amount inputs ori
     changeHolding
     meta = governanceLockTxMeta TxKind_MergeSplit reason
 
-fetchAndMergeGovernanceLocks'
-  :  Optional (Decimal, [ContractId Holding], Time)
-    -- ^ New funds to lock: the amount, inputs, and requestedAt time.
+data SvRewardCouponTopUpArgs = SvRewardCouponTopUpArgs with
+    svRewardCoupons : [ContractId SvRewardCoupon]
+      -- ^ SV Reward Coupon inputs used to fund the top-up.
+    svRewardCouponPercentage : Decimal
+      -- ^ Percentage (specified as a number between 0.0 and 1.0) of the SV reward coupons
+      -- minting allowance to top-up a governance lock with. The remainder is returned as change.
+    openingMiningRound : ContractId OpenMiningRound
+    issuingMiningRounds : Map.Map Round (ContractId IssuingMiningRound)
+  deriving (Eq, Show, Serializable)
+
+data TopUpFunds
+  = TUF_LiquidFunds with
+    amount : Decimal
+      -- ^ The amount to lock.
+    holdings : [ContractId Holding]
+      -- ^ The input holdings used to fund the lock.
+  | TUF_SvRewardCouponFunds with
+    topUpArgs: SvRewardCouponTopUpArgs
+  deriving (Show)
+
+fetchAndMergeGovernanceLocksWithTopUp
+  :  Optional (TopUpFunds, Time)
+    -- ^ New funds to lock and the requestedAt time.
   -> GovernanceLockKey
   -> ExternalPartyTransferContext
   -> ExternalPartyConfigState
   -> Text
   -> Update GovernanceLock_DsoMergeResult
-fetchAndMergeGovernanceLocks' newFunds key context state reason =
+fetchAndMergeGovernanceLocksWithTopUp newFunds key context state reason =
   let
     defaultNumberToMerge = 20
 
@@ -539,13 +564,23 @@ fetchAndMergeGovernanceLocks' newFunds key context state reason =
           changeHolding = None
           meta = governanceLockTxMeta TxKind_MergeSplit reason
         (None, (lockCid, _) :: otherLocks) -> merge lockCid (fst <$> otherLocks)
-        (Some (amount, inputs, requestedAt), _) -> do
-          -- Only the owner locks new funds, so the owner authorizes merging the existing locks without the authority of the DSO party.
-          -- Allowing amount to be 0 gives the ability to merge existing locks without locking new funds.
-          -- Note: this also means that a single existing lock could be cycled by creating a new lock with `amount = 0`.
-          -- With no existing locks, an amount of 0 fails the minimum lock check.
-          require' ("amount", amount) isGreaterOrEqualR ("zero", 0.0)
+        (Some (topUpFunds, requestedAt), _) -> do
           let forOwner = ForOwner with dso = key.dso; owner = key.owner
+          (holdings, amount) <- case topUpFunds of
+            -- Only the owner locks new funds, so the owner authorizes merging the existing locks without the authority of the DSO party.
+            TUF_LiquidFunds amount holdings -> do
+              -- Allowing amount to be 0 gives the ability to merge existing locks without locking new funds.
+              -- Note: this also means that a single existing lock could be cycled by creating a new lock with `amount = 0`.
+              -- With no existing locks, an amount of 0 fails the minimum lock check.
+              require' ("amount", amount) isGreaterOrEqualR ("zero", 0.0)
+              pure (holdings, amount)
+            TUF_SvRewardCouponFunds args -> do
+              case key.specification of
+                GLS_FullLock FullLockSpecification{kind = GLK_SuperValidatorRightsOwner _} -> pure ()
+                specification -> assertFail $ "SV reward coupons can only fund SV locks, got: " <> show specification
+              require' ("svRewardCouponPercentage", args.svRewardCouponPercentage) isGreaterOrEqualR ("zero", 0.0)
+              require' ("svRewardCouponPercentage", args.svRewardCouponPercentage) isLessOrEqualR ("one", 1.0)
+              getSvRewardInputAmuletAndChange args forOwner (toInterfaceContractId context.externalPartyConfigState)
           -- Fetched above via `lookupNByKey`
           forA_ locks (potentiallyUnsafeArchive . fst)
           (unlockedAmount, unlockedHoldings) <- unlockGovernanceLockFunds forOwner (snd <$> locks)
@@ -555,7 +590,7 @@ fetchAndMergeGovernanceLocks' newFunds key context state reason =
             forOwner
             key.specification
             mergedAmount
-            (unlockedHoldings <> inputs)
+            (unlockedHoldings <> holdings)
             -- The merged lock continues the lineage of the first existing lock, if there is one
             -- The lineage of the other merged locks ends here, as a lock can only have one original lock
             ((\(lockCid, lock) -> fromOptional (toAnyContractId lockCid) lock.originalLockCid) <$> head locks)
@@ -579,7 +614,7 @@ fetchAndMergeGovernanceLocks' newFunds key context state reason =
 fetchAndMergeGovernanceLocks : GovernanceLockKey -> ExternalPartyTransferContext -> ExternalPartyConfigState -> Text -> Update GovernanceLock_DsoMergeResult
 fetchAndMergeGovernanceLocks key context state reason = do
   -- `changeHolding` should always be `None` since no new funds are passed
-  result@GovernanceLock_DsoMergeResult{changeHolding = None} <- fetchAndMergeGovernanceLocks' None key context state reason
+  result@GovernanceLock_DsoMergeResult{changeHolding = None} <- fetchAndMergeGovernanceLocksWithTopUp None key context state reason
   pure result
 
 -- | Uses `None` to represent that no amount remains.
@@ -592,8 +627,7 @@ calculateUnvestedAmount currentTime vestingAmount VestingLockSpecification{..}
 -- | Create a `GovernanceLock`, used by the core implementation of token standard interfaces.
 governanceLock_lockForGovernance_impl
   : Party
- -> Decimal
- -> [ContractId Holding]
+ -> TopUpFunds
  -> FullLockSpecification
  -> Party
  -> Time
@@ -601,11 +635,11 @@ governanceLock_lockForGovernance_impl
  -> ExternalPartyTransferContext
  -> ExternalPartyConfigState
  -> Update (GovernanceLock, ContractId GovernanceLock, Optional (ContractId Amulet))
-governanceLock_lockForGovernance_impl dso amount inputs fullSpecification owner requestedAt reason context state = do
+governanceLock_lockForGovernance_impl dso funds fullSpecification owner requestedAt reason context state = do
   let specification = GLS_FullLock fullSpecification
   assertInPast24Hours "requestedAt" requestedAt
-  GovernanceLock_DsoMergeResult{lock, lockCid, changeHolding} <- fetchAndMergeGovernanceLocks'
-    (Some (amount, inputs, requestedAt))
+  GovernanceLock_DsoMergeResult{lock, lockCid, changeHolding} <- fetchAndMergeGovernanceLocksWithTopUp
+    (Some (funds, requestedAt))
     (GovernanceLockKey with dso; owner; specification)
     context
     state
@@ -1067,6 +1101,41 @@ lockStateToText LS_Vesting = "vesting"
 
 lockStateFromText : Text -> Optional LockState
 lockStateFromText = dataFromText lockStateToText [minBound .. maxBound]
+
+-- SV Reward Coupon Helpers
+---------------------------
+
+getSvRewardInputAmuletAndChange
+  :  SvRewardCouponTopUpArgs
+  -> ForOwner
+  -> ContractId TransferEventsV2.EventLog
+  -> Update ([ContractId Holding], Decimal)
+getSvRewardInputAmuletAndChange SvRewardCouponTopUpArgs{svRewardCoupons = []} _ _ = pure ([], 0.0)
+getSvRewardInputAmuletAndChange SvRewardCouponTopUpArgs{..} forOwner transferEventsV2EventLog = do
+  let dso = forOwner.dso
+
+  let transferContext = TransferContext with
+        openMiningRound = openingMiningRound
+        issuingMiningRounds
+        validatorRights = Map.empty
+        featuredAppRight = None
+      transfer = Splice.AmuletRules.Transfer with
+        sender = forOwner.owner
+        provider = forOwner.owner -- the sender is serving as its own "app provider"
+        outputs = []
+        inputs = fmap InputSvRewardCoupon svRewardCoupons
+        beneficiaries = None
+      rewardsConfig = RewardsIssuanceConfig with
+        issueAppRewards = False
+        issueValidatorRewards = False
+
+  result <- executeTransfer transferEventsV2EventLog rewardsConfig transferContext dso [] transfer
+  let (Some changeFromSvCouponRewards) : Optional (ContractId Amulet) = result.senderChangeAmulet
+
+  amulet <- fetchChecked forOwner changeFromSvCouponRewards
+  let svRewardMintAllowance = amulet.amount.initialAmount * svRewardCouponPercentage
+
+  pure ([toInterfaceContractId changeFromSvCouponRewards], svRewardMintAllowance)
 
 -- Instances
 ------------
