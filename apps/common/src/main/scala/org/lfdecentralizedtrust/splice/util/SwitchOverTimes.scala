@@ -19,6 +19,8 @@ object SwitchOverTimes {
 
   /** Featured app rights granted or synced at or after this time are hidden from their provider.
     * Must match `hideFeaturedAppRightFromProviderSwitchOverKey` in `DsoRules.daml`.
+    *
+    * TODO(canton-network/splice-sv-fa-locking#297): make this a default
     */
   val HideFeaturedAppRightFromProvider = "cip-127/hide-featured-app-right-from-provider"
 
