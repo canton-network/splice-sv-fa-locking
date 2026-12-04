@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.integration.tests
 
+import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.topology.PartyId
@@ -31,7 +32,6 @@ import org.lfdecentralizedtrust.splice.util.{
   TimeTestUtil,
   TokenStandardMetadata,
   TriggerTestUtil,
-  WalletTestUtil,
 }
 import org.lfdecentralizedtrust.splice.wallet.store.{
   BalanceChangeTxLogEntry,
@@ -48,7 +48,6 @@ import scala.jdk.OptionConverters.*
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25
 class GovernanceLockTimeBasedIntegrationTest
     extends IntegrationTestWithIsolatedEnvironment
-    with WalletTestUtil
     with WalletTxLogTestUtil
     with TimeTestUtil
     with GovernanceLockTest
@@ -145,12 +144,10 @@ class GovernanceLockTimeBasedIntegrationTest
 
   private def testTokenStandardCompat[CId <: ContractId[?], View](
       ops: TokenStandardOps[CId, View]
-  ) =
-    s"GovernanceLock TSv${ops.version} compatibility" in { implicit env =>
-      // Setup alice as the lock owner
-      val ownerParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-      val owner = RichPartyId.local(ownerParty)
-
+  ) = {
+    def createLock(alice: RichPartyId, controllers: LockControllers = LockControllers())(implicit
+        env: SpliceTestConsoleEnvironment
+    ) = {
       aliceWalletClient.tap(lockAmount)
       val beforeCreate = checkTxHistory(
         aliceWalletClient,
@@ -164,11 +161,21 @@ class GovernanceLockTimeBasedIntegrationTest
       // Create the governance lock via a transfer to the magic party
       val governanceLockCid = ops.createGovernanceLock(
         aliceValidatorBackend.participantClientWithAdminToken,
-        owner,
+        alice,
         lockKind,
         lockSubject,
-        amount = lockAmount,
+        lockAmount,
+        controllers,
       )
+
+      (beforeCreate, unlockedAfterTap, governanceLockCid)
+    }
+
+    s"GovernanceLock TSv${ops.version} compatibility" in { implicit env =>
+      // Setup alice as the lock owner
+      val ownerParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      val owner = RichPartyId.local(ownerParty)
+      val (beforeCreate, unlockedAfterTap, governanceLockCid) = createLock(owner)
       val beforeUnlock = checkBalancesAndHistory(
         "creating the lock",
         beforeCreate,
@@ -218,11 +225,13 @@ class GovernanceLockTimeBasedIntegrationTest
       val (vestingLockCid, vestingLockView) = ops
         .unlockGovernanceLock(
           aliceValidatorBackend.participantClientWithAdminToken,
-          owner,
+          NonEmptyList.one(owner),
           lockKind,
           lockSubject,
           unlockAmount = lockAmount,
           vestingStartTime = vestingStartTime,
+          targetLockOwner = None,
+          LockControllers(),
         )
         .value
       val vestingLock =
@@ -265,11 +274,13 @@ class GovernanceLockTimeBasedIntegrationTest
       val (remainingVestingLockCid, remainingVestingLockView) = ops
         .withdrawVestingLock(
           aliceValidatorBackend.participantClientWithAdminToken,
-          owner,
+          NonEmptyList.one(owner),
           lockKind,
           lockSubject,
           vestingLock,
           vestedUntilTime = vestingStartTime.plusSeconds(30),
+          targetLockOwner = None,
+          LockControllers(),
         )
         .value
       val remainingVestingLock =
@@ -303,11 +314,13 @@ class GovernanceLockTimeBasedIntegrationTest
 
       ops.withdrawVestingLock(
         aliceValidatorBackend.participantClientWithAdminToken,
-        owner,
+        NonEmptyList.one(owner),
         lockKind,
         lockSubject,
         remainingVestingLock,
         vestedUntilTime = vestingStartTime.plusSeconds(120),
+        targetLockOwner = None,
+        LockControllers(),
       )
       aliceValidatorBackend.participantClientWithAdminToken.ledger_api_extensions.acs
         .filterJava(gl.GovernanceLock.COMPANION)(
@@ -335,6 +348,7 @@ class GovernanceLockTimeBasedIntegrationTest
         BigDecimal(remainingLock.amulet.amount.initialAmount) shouldBe remainingVestingAmount
       }
     }
+  }
 
   testTokenStandardCompat(tsv1Operations)
   testTokenStandardCompat(tsv2Operations)
@@ -368,16 +382,19 @@ class GovernanceLockTimeBasedIntegrationTest
             participant,
             owner,
             lockKind,
-            lockSubject = lockSubject,
-            amount = lockAmount,
+            lockSubject,
+            lockAmount,
+            LockControllers(),
           )
           tsv1Operations.unlockGovernanceLock(
             participant,
-            owner,
+            NonEmptyList.one(owner),
             lockKind,
             lockSubject = lockSubject,
             unlockAmount = lockAmount,
             vestingStartTime = vestingStartTime,
+            targetLockOwner = None,
+            LockControllers(),
             isValid = _.originalInstructionCid.toScala.exists(_.contractId == cid.contractId),
           )
         }
@@ -423,11 +440,14 @@ class GovernanceLockTimeBasedIntegrationTest
       (1 to numTransfers).foreach { _ =>
         tsv1Operations.transferVestingLock(vestingDuration, vestingEndTime)(
           sv1Backend.participantClientWithAdminToken,
-          RichPartyId.local(sv1Backend.getDsoInfo().svParty),
+          NonEmptyList.one(RichPartyId.local(sv1Backend.getDsoInfo().svParty)),
           lockKind,
           lockSubject,
           newLockOwner,
+          targetLockOwner = None,
           1000,
+          LockControllers(),
+          LockControllers(),
         )
       },
     )(
@@ -497,6 +517,8 @@ class GovernanceLockTimeBasedIntegrationTest
             lockKind,
             lockSubject,
             lockAmount,
+            LockControllers(),
+            LockControllers(),
           )
         },
       )(
@@ -614,6 +636,7 @@ class GovernanceLockTimeBasedIntegrationTest
         lockKind,
         lockSubject,
         initialAliceLockAmount,
+        LockControllers(),
       )
       tsv1Operations.createGovernanceLock(
         bobParticipant,
@@ -621,17 +644,23 @@ class GovernanceLockTimeBasedIntegrationTest
         lockKind,
         lockSubject,
         initialBobLockAmount,
+        LockControllers(),
       )
       val (aliceLockCid, aliceLock) = governanceLocks(aliceParticipant, aliceParty).loneElement
 
-      val aliceToBobCid = tsv1Operations.transferGovernanceLock(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = lockTransferAmount,
-      )
+      val (aliceToBobCid, _) = tsv1Operations
+        .transferGovernanceLock(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          bobParty,
+          targetLockOwner = None,
+          transferAmount = lockTransferAmount,
+          LockControllers(),
+          LockControllers(),
+        )
+        .value
 
       clue("bob sees the proposal as an incoming transfer of the transferred amount") {
         eventually() {
@@ -695,7 +724,16 @@ class GovernanceLockTimeBasedIntegrationTest
         compareLockMemo(
           entry.description,
           makeInputLockMemo(TransferLock, lockKind, lockSubject)(
-            (GovernanceLockUtil.LockStatus.Locked, bobParty, lockTransferAmount, None, None)
+            (
+              GovernanceLockUtil.LockStatus.Locked,
+              bobParty,
+              lockTransferAmount,
+              None,
+              None,
+              None,
+              LockControllers(),
+              LockControllers(),
+            )
           ),
         )
       }
@@ -707,14 +745,19 @@ class GovernanceLockTimeBasedIntegrationTest
       checkTxHistory(bobWalletClient, Seq(checkAccept), ignore = isUnrelatedTo(aliceToBobCid))
 
       // Neither of bob's locks alone covers the transferred amount
-      val bobToCharlieCid = tsv1Operations.transferGovernanceLock(
-        bobParticipant,
-        bob,
-        lockKind,
-        lockSubject,
-        charlieParty,
-        transferAmount = onwardTransferAmount,
-      )
+      val (bobToCharlieCid, _) = tsv1Operations
+        .transferGovernanceLock(
+          bobParticipant,
+          NonEmptyList.one(bob),
+          lockKind,
+          lockSubject,
+          charlieParty,
+          targetLockOwner = None,
+          transferAmount = onwardTransferAmount,
+          LockControllers(),
+          LockControllers(),
+        )
+        .value
 
       clue("Scan's accept context discloses both of bob's locks") {
         sv1ScanBackend
@@ -742,11 +785,13 @@ class GovernanceLockTimeBasedIntegrationTest
       tsv1Operations
         .unlockGovernanceLock(
           aliceParticipant,
-          charlie,
+          NonEmptyList.one(charlie),
           lockKind,
           lockSubject,
           unlockAmount = onwardTransferAmount,
           vestingStartTime = vestingStartTime,
+          targetLockOwner = None,
+          LockControllers(),
           // The lineage of charlie's lock starts at the accepted proposal
           isValid = _.originalInstructionCid.toScala.exists(
             _.contractId == bobToCharlieCid.contractId
@@ -761,11 +806,13 @@ class GovernanceLockTimeBasedIntegrationTest
         "charlie withdraws the fully vested lock",
         tsv1Operations.withdrawVestingLock(
           aliceParticipant,
-          charlie,
+          NonEmptyList.one(charlie),
           lockKind,
           lockSubject,
           charlieVestingLock,
           vestedUntilTime = vestingStartTime.plus(vestingDuration),
+          targetLockOwner = None,
+          LockControllers(),
         ),
       )(
         "charlie has no lock left",
@@ -783,78 +830,88 @@ class GovernanceLockTimeBasedIntegrationTest
   //    active and points to the archived locked amulet, but Scan does not require
   //    the locked amulet of an expired vesting lock, so it serves the context without it.
   //    The transfer expires with its source vesting lock, so the accept cannot succeed anyway.
-  "lock transfer accept context omits a source LockedAmulet if it's gone" in { implicit env =>
-    val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-    val bobParty = onboardWalletUser(bobWalletClient, bobValidatorBackend)
-    val alice = RichPartyId.local(aliceParty)
-    val aliceParticipant = aliceValidatorBackend.participantClientWithAdminToken
-    val vestingStartTime = getLedgerTime.plusSeconds(1).toInstant
+  "lock transfer accept context omits the LockedAmulet of an expired source vesting lock" in {
+    implicit env =>
+      val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      val bobParty = onboardWalletUser(bobWalletClient, bobValidatorBackend)
+      val alice = RichPartyId.local(aliceParty)
+      val aliceParticipant = aliceValidatorBackend.participantClientWithAdminToken
+      val vestingStartTime = getLedgerTime.plusSeconds(1).toInstant
 
-    aliceWalletClient.tap(walletAmuletToUsd(BigDecimal(100000)))
-    val lockCid = tsv1Operations.createGovernanceLock(
-      aliceParticipant,
-      alice,
-      lockKind,
-      lockSubject,
-      lockAmount,
-    )
-    tsv1Operations
-      .unlockGovernanceLock(
+      aliceWalletClient.tap(walletAmuletToUsd(BigDecimal(100000)))
+      val lockCid = tsv1Operations.createGovernanceLock(
         aliceParticipant,
         alice,
         lockKind,
         lockSubject,
-        unlockAmount = lockAmount,
-        vestingStartTime = vestingStartTime,
-        isValid = _.originalInstructionCid.toScala.exists(
-          _.contractId == lockCid.contractId
-        ),
+        lockAmount,
+        LockControllers(),
       )
-      .value
-    val (vestingLockCid, vestingLock) =
-      governanceLocks(aliceParticipant, aliceParty).loneElement
+      tsv1Operations
+        .unlockGovernanceLock(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          unlockAmount = lockAmount,
+          vestingStartTime = vestingStartTime,
+          targetLockOwner = None,
+          LockControllers(),
+          isValid = _.originalInstructionCid.toScala.exists(
+            _.contractId == lockCid.contractId
+          ),
+        )
+        .value
+      val (vestingLockCid, vestingLock) =
+        governanceLocks(aliceParticipant, aliceParty).loneElement
 
-    val (transferCid, _) = actAndCheck(
-      "alice proposes to transfer part of her vesting lock to bob",
-      tsv1Operations.transferVestingLock(vestingLock)(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = lockAmount / 4,
-      ),
-    )(
-      "Scan's accept context discloses the lock and its LockedAmulet",
-      transferCid =>
-        sv1ScanBackend
-          .getTransferInstructionAcceptContext(transferCid)
-          .disclosedContracts
-          .map(_.getContractId) should contain allOf (
-          vestingLockCid.contractId,
-          vestingLock.lockedAmulet.contractId
-        ),
-    )
+      val (transferCid, _) = actAndCheck(
+        "alice proposes to transfer part of her vesting lock to bob",
+        tsv1Operations
+          .transferVestingLock(vestingLock)(
+            aliceParticipant,
+            NonEmptyList.one(alice),
+            lockKind,
+            lockSubject,
+            bobParty,
+            targetLockOwner = None,
+            transferAmount = lockAmount / 4,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
+          ._1,
+      )(
+        "Scan's accept context discloses the lock and its LockedAmulet",
+        transferCid =>
+          sv1ScanBackend
+            .getTransferInstructionAcceptContext(transferCid)
+            .disclosedContracts
+            .map(_.getContractId) should contain allOf (
+            vestingLockCid.contractId,
+            vestingLock.lockedAmulet.contractId
+          ),
+      )
 
-    // Past the vesting end time, the owner can release the time-lock of the
-    // LockedAmulet. The paused `ExpireVestingLockTrigger` and
-    // `ExpireGovernanceLockTransferTrigger` keep the lock and the expired
-    // transfer active.
-    advanceTime(vestingDuration.plusSeconds(10))
-    actAndCheck(
-      "alice releases the expired time-lock of the LockedAmulet",
-      ownerExpireLock(aliceParty, vestingLock.lockedAmulet),
-    )(
-      "Scan's accept context discloses the lock, but not its archived LockedAmulet",
-      _ => {
-        val disclosed = sv1ScanBackend
-          .getTransferInstructionAcceptContext(transferCid)
-          .disclosedContracts
-          .map(_.getContractId)
-        disclosed should contain(vestingLockCid.contractId)
-        disclosed should not contain vestingLock.lockedAmulet.contractId
-      },
-    )
+      // Past the vesting end time, the owner can release the time-lock of the
+      // LockedAmulet. The paused `ExpireVestingLockTrigger` and
+      // `ExpireGovernanceLockTransferTrigger` keep the lock and the expired
+      // transfer active.
+      advanceTime(vestingDuration.plusSeconds(10))
+      actAndCheck(
+        "alice releases the expired time-lock of the LockedAmulet",
+        ownerExpireLock(aliceParty, vestingLock.lockedAmulet),
+      )(
+        "Scan's accept context discloses the lock, but not its archived LockedAmulet",
+        _ => {
+          val disclosed = sv1ScanBackend
+            .getTransferInstructionAcceptContext(transferCid)
+            .disclosedContracts
+            .map(_.getContractId)
+          disclosed should contain(vestingLockCid.contractId)
+          disclosed should not contain vestingLock.lockedAmulet.contractId
+        },
+      )
   }
 
   private def governanceLocks(

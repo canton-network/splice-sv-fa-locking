@@ -67,6 +67,7 @@ class ProvisionalFeaturedAppLockConversionIntegrationTest
             lockKind = GovernanceLockUtil.LockKind.ProvisionalFeaturedApp,
             lockSubject = charlie.toProtoPrimitive,
             amount = lockAmount,
+            LockControllers(),
           )
           tsv1Operations.createGovernanceLock(
             bobValidatorBackend.participantClientWithAdminToken,
@@ -74,6 +75,7 @@ class ProvisionalFeaturedAppLockConversionIntegrationTest
             lockKind = GovernanceLockUtil.LockKind.ProvisionalFeaturedApp,
             lockSubject = alice.toProtoPrimitive,
             amount = lockAmount,
+            LockControllers(),
           )
         },
       )(

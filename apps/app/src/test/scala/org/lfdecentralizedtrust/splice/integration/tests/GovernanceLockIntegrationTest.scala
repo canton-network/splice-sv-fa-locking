@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.integration.tests
 
+import cats.data.NonEmptyList
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1 as tiv1
@@ -37,6 +38,7 @@ class GovernanceLockIntegrationTest
 
   private val targetLockAmount = BigDecimal(20000)
   private val partialSubstitutionAmount = BigDecimal(10000)
+  private val remainingLockAmount = targetLockAmount - partialSubstitutionAmount
 
   private def aliceParticipant(implicit env: SpliceTestConsoleEnvironment) =
     aliceValidatorBackend.participantClientWithAdminToken
@@ -114,6 +116,7 @@ class GovernanceLockIntegrationTest
         lockKind,
         lockSubject,
         amount = targetLockAmount,
+        LockControllers(),
       )
       val targetLock = governanceLocksFor(aliceParticipant, aliceParty).loneElement.data
       eventually() {
@@ -145,13 +148,17 @@ class GovernanceLockIntegrationTest
         val (alice, bob, targetLock) = setup(bobFunds = partialSubstitutionAmount)
         val bobBeforeCreate = latestEventId(bobWalletClient)
 
-        val substitutionCid = ops.substituteGovernanceLock(targetLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          partialSubstitutionAmount,
-        )
+        val (substitutionCid, _) = ops
+          .substituteGovernanceLock(targetLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("the substitution is a pending TransferInstruction from bob to alice") {
           checkSubstitutionView(
@@ -204,7 +211,7 @@ class GovernanceLockIntegrationTest
               GovernanceLockUtil.getGovernanceLockKind(targetLock)
 
             val aliceLock = governanceLocksFor(aliceParticipant, alice.partyId).loneElement.data
-            BigDecimal(aliceLock.amount) shouldBe targetLockAmount - partialSubstitutionAmount
+            BigDecimal(aliceLock.amount) shouldBe remainingLockAmount
 
             aliceWalletClient
               .balance()
@@ -230,13 +237,17 @@ class GovernanceLockIntegrationTest
         val (alice, bob, targetLock) = setup(bobFunds = partialSubstitutionAmount)
         val bobUnlockedBefore = bobWalletClient.balance().unlockedQty
 
-        val substitutionCid = ops.substituteGovernanceLock(targetLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          partialSubstitutionAmount,
-        )
+        val (substitutionCid, _) = ops
+          .substituteGovernanceLock(targetLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("bob's funds are locked in the substitution") {
           eventually()(bobWalletClient.balance().lockedQty shouldBe partialSubstitutionAmount)
@@ -271,13 +282,17 @@ class GovernanceLockIntegrationTest
         val (alice, bob, targetLock) = setup(bobFunds = partialSubstitutionAmount)
         val bobUnlockedBefore = bobWalletClient.balance().unlockedQty
 
-        val substitutionCid = ops.substituteGovernanceLock(targetLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          partialSubstitutionAmount,
-        )
+        val (substitutionCid, _) = ops
+          .substituteGovernanceLock(targetLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            partialSubstitutionAmount,
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("Scan serves a reject choice context for the substitution") {
           ops
@@ -319,22 +334,28 @@ class GovernanceLockIntegrationTest
         val (vestingLockCid, _) = ops
           .unlockGovernanceLock(
             aliceParticipant,
-            alice,
+            NonEmptyList.one(alice),
             lockKind,
             lockSubject,
             unlockAmount = targetLockAmount,
             vestingStartTime = env.environment.clock.now.plusSeconds(30).toInstant,
+            targetLockOwner = None,
+            LockControllers(),
           )
           .value
         val vestingLock = vestingLocksFor(aliceParticipant, alice.partyId).loneElement.data
 
-        val substitutionCid = ops.substituteVestingLock(vestingLock)(
-          bobParticipant,
-          bob,
-          lockKind,
-          lockSubject,
-          BigDecimal(vestingLock.amount),
-        )
+        val (substitutionCid, _) = ops
+          .substituteVestingLock(vestingLock)(
+            bobParticipant,
+            bob,
+            lockKind,
+            lockSubject,
+            BigDecimal(vestingLock.amount),
+            LockControllers(),
+            LockControllers(),
+          )
+          .value
 
         clue("the substitution is a pending TransferInstruction from bob to alice") {
           substitutionCid.contractId should not be vestingLockCid.contractId
@@ -422,20 +443,25 @@ class GovernanceLockIntegrationTest
         lockKind,
         lockSubject,
         initialLockAmount,
+        LockControllers(),
       )
 
-      def proposeFullTransfer() = tsv1Operations.transferGovernanceLock(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = initialLockAmount,
-      )
+      def proposeFullTransfer() = tsv1Operations
+        .transferGovernanceLock(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          bobParty,
+          targetLockOwner = None,
+          transferAmount = initialLockAmount,
+          LockControllers(),
+          LockControllers(),
+        )
+        .value
+        ._1
 
-      def checkClosedAndLockUnchanged(
-          proposalCid: tiv1.TransferInstruction.ContractId
-      ) = {
+      def checkClosedAndLockUnchanged(proposalCid: tiv1.TransferInstruction.ContractId) = {
         listTransferInstructions(aliceParticipant, aliceParty).map(_._1) should not contain
           proposalCid
         governanceLocksFor(aliceParticipant, aliceParty).map(_.id.contractId) shouldBe
@@ -461,14 +487,18 @@ class GovernanceLockIntegrationTest
         _ => checkClosedAndLockUnchanged(withdrawnCid),
       )
 
+      // The default vesting period of SV locks is about a year, so the lock stays vesting for the
+      // rest of the test.
       val (vestingLockCid, _) = tsv1Operations
         .unlockGovernanceLock(
           aliceParticipant,
-          alice,
+          NonEmptyList.one(alice),
           lockKind,
           lockSubject,
           unlockAmount = initialLockAmount,
           vestingStartTime = env.environment.clock.now.plusSeconds(30).toInstant,
+          targetLockOwner = None,
+          LockControllers(),
           isValid = _.originalInstructionCid.toScala.exists(
             _.contractId == lockCid.contractId
           ),
@@ -476,14 +506,19 @@ class GovernanceLockIntegrationTest
         .value
       val vestingLock = vestingLocksFor(aliceParticipant, aliceParty).loneElement.data
 
-      val vestingTransferCid = tsv1Operations.transferVestingLock(vestingLock)(
-        aliceParticipant,
-        alice,
-        lockKind,
-        lockSubject,
-        bobParty,
-        transferAmount = vestingTransferAmount,
-      )
+      val (vestingTransferCid, _) = tsv1Operations
+        .transferVestingLock(vestingLock)(
+          aliceParticipant,
+          NonEmptyList.one(alice),
+          lockKind,
+          lockSubject,
+          bobParty,
+          targetLockOwner = None,
+          transferAmount = vestingTransferAmount,
+          LockControllers(),
+          LockControllers(),
+        )
+        .value
 
       actAndCheck(
         "bob accepts the transfer of part of the vesting lock",

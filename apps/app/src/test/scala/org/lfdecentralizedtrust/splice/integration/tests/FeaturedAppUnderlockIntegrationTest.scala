@@ -109,6 +109,7 @@ class FeaturedAppUnderlockIntegrationTest
         lockKind = GovernanceLockUtil.LockKind.ProvisionalFeaturedApp,
         lockSubject = charlie.toProtoPrimitive,
         amount = basicLockThreshold,
+        LockControllers(),
       ),
     )(
       "charlie's suspension is lifted",
