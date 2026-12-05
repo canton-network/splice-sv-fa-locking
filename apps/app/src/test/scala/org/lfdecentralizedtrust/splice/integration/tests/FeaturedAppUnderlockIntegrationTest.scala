@@ -15,7 +15,11 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   SpliceTestConsoleEnvironment,
 }
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
-import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.FeaturedAppPermanentUnderlockTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
+  ExecuteFeaturedAppUnderlockInstructionTrigger,
+  ExpireFeaturedAppUnderlockInstructionTrigger,
+  FeaturedAppPermanentUnderlockTrigger,
+}
 import org.lfdecentralizedtrust.splice.util.*
 
 import java.time.Instant
@@ -146,29 +150,40 @@ class FeaturedAppUnderlockIntegrationTest
   "execute an expired instruction if its provider has a right, else expire it" in { implicit env =>
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
     val unfeatured = allocateRandomSvParty("unfeatured")
-    withStatusUpdateTriggerPaused {
+    val expiredAt = Instant.now().minusSeconds(60)
+
+    // expiry trigger runs
+    setTriggersWithin(
+      triggersToPauseAtStart = Seq(statusUpdateTrigger, executeTrigger)
+    ) {
       grantFeaturedAppRight(aliceWalletClient)
-      // The expiry trigger runs too, but skips alice's instruction as she has
-      // a right.
+      // alice's first: once the expiry trigger has archived the second
+      // instruction, it has also seen hers
       actAndCheck(
-        "the DSO party creates an underlock instruction for alice " +
-          "that expired a minute ago",
-        createUnderlockInstruction(alice, Instant.now().minusSeconds(60)),
+        "the DSO party creates expired instructions for alice, who has a " +
+          "right, and then for a provider without one", {
+          createUnderlockInstruction(alice, expiredAt)
+          createUnderlockInstruction(unfeatured, expiredAt)
+        },
       )(
-        "the instruction is archived and alice's right is suspended",
+        "the expiry trigger archives the second and leaves alice's",
         _ => {
-          underlockInstructionsFor(alice) shouldBe empty
-          isSuspended(alice) shouldBe true
+          underlockInstructionsFor(unfeatured) shouldBe empty
+          underlockInstructionsFor(alice) should have size 1
         },
       )
-      actAndCheck(
-        "the DSO party creates an underlock instruction that expired a " +
-          "minute ago for a provider without a featured app right",
-        createUnderlockInstruction(unfeatured, Instant.now().minusSeconds(60)),
-      )(
-        "the instruction is archived",
-        _ => underlockInstructionsFor(unfeatured) shouldBe empty,
-      )
+    }
+
+    // execute trigger runs
+    setTriggersWithin(
+      triggersToPauseAtStart = Seq(statusUpdateTrigger, expireTrigger)
+    ) {
+      clue("the execute trigger executes alice's expired instruction") {
+        eventually() {
+          underlockInstructionsFor(alice) shouldBe empty
+          isSuspended(alice) shouldBe true
+        }
+      }
     }
   }
 
@@ -214,12 +229,18 @@ class FeaturedAppUnderlockIntegrationTest
   private def withStatusUpdateTriggerPaused[T](block: => T)(implicit
       env: SpliceTestConsoleEnvironment
   ): T =
-    setTriggersWithin(
-      triggersToPauseAtStart = Seq(
-        sv1Backend.dsoAutomation
-          .trigger[FeaturedAppUnderlockStatusUpdateTrigger]
-      )
-    )(block)
+    setTriggersWithin(triggersToPauseAtStart = Seq(statusUpdateTrigger))(block)
+
+  private def statusUpdateTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoAutomation.trigger[FeaturedAppUnderlockStatusUpdateTrigger]
+
+  private def executeTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation
+      .trigger[ExecuteFeaturedAppUnderlockInstructionTrigger]
+
+  private def expireTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation
+      .trigger[ExpireFeaturedAppUnderlockInstructionTrigger]
 
   private def createUnderlockInstruction(
       provider: PartyId,
