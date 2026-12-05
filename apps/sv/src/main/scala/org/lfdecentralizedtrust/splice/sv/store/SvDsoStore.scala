@@ -861,9 +861,8 @@ trait SvDsoStore
     multiDomainAcsStore.listExpiredFromPayloadExpiry(
       splice.governancelock.withdraw.WithdrawVestedFundsProposal.COMPANION,
       unavailablePartiesStore,
-      ignoredPartyJsonPaths = Seq(
+      ignoredPartyArrayJsonPaths = Seq(
         "$.specification.owner",
-        "$.specification.vestingSpec.kind.value.provider",
         "$.specification.vestingSpec.vestingControllers.controllers[*][*]",
       ),
     )

@@ -878,7 +878,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
       }
 
       unavailablePartiesStores.foreach { case (storeKind, mkUnavailablePartiesStore) =>
-        s"respects ignored owners, featured app providers and vesting controllers ($storeKind)" in {
+        s"respects ignored owners and vesting controllers ($storeKind)" in {
           val owner = userParty(1)
           val provider = userParty(2)
           val vestingController = userParty(3)
@@ -928,12 +928,10 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
             cidsIgnoring(Set.empty) should contain theSameElementsAs allProposals.map(_.contractId)
             cidsIgnoring(Set(owner)) should contain theSameElementsAs
               Seq(faProposal.contractId, controlledProposal.contractId)
-            cidsIgnoring(Set(provider)) should contain theSameElementsAs
-              Seq(ownerProposal.contractId, controlledProposal.contractId)
             cidsIgnoring(Set(vestingController)) should contain theSameElementsAs
               Seq(ownerProposal.contractId, faProposal.contractId)
-            // The DSO party signs every proposal, but ignoring it must not filter anything out.
-            cidsIgnoring(Set(dsoParty)) should contain theSameElementsAs
+            // Neither the FA provider nor the DSO party is an informee of a withdrawal proposal.
+            cidsIgnoring(Set(provider, dsoParty)) should contain theSameElementsAs
               allProposals.map(_.contractId)
           }
         }
