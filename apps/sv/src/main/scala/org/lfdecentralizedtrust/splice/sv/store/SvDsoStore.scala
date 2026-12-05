@@ -846,9 +846,8 @@ trait SvDsoStore
     multiDomainAcsStore.listExpiredFromPayloadExpiry(
       splice.governancelock.unlock.UnlockProposal.COMPANION,
       unavailablePartiesStore,
-      ignoredPartyJsonPaths = Seq(
+      ignoredPartyArrayJsonPaths = Seq(
         "$.specification.owner",
-        "$.specification.fullSpec.kind.value.provider",
         "$.specification.fullSpec.controllers.unlockControllers.controllers[*][*]",
       ),
     )
