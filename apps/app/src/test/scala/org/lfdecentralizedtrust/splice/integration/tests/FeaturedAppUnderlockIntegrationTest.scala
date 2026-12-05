@@ -15,7 +15,11 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   SpliceTestConsoleEnvironment,
 }
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
-import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.FeaturedAppPermanentUnderlockTrigger
+import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
+  ExecuteFeaturedAppUnderlockInstructionTrigger,
+  ExpireFeaturedAppUnderlockInstructionTrigger,
+  FeaturedAppPermanentUnderlockTrigger,
+}
 import org.lfdecentralizedtrust.splice.util.*
 
 import java.time.Instant
@@ -27,6 +31,7 @@ class FeaturedAppUnderlockIntegrationTest
     with WalletTestUtil
     with GovernanceLockTest
     with FeaturedAppUnderlockTestUtil
+    with SvTestUtil
     with TriggerTestUtil {
 
   // The smallest amount a lock can have, so a single lock is enough to meet the threshold
@@ -142,23 +147,43 @@ class FeaturedAppUnderlockIntegrationTest
     }
   }
 
-  // TODO(canton-network/splice-sv-fa-locking#205): pause the trigger that
-  // expires underlock instructions here, once it exists.
-  "execute an expired instruction that has not been archived yet" in { implicit env =>
+  "execute an expired instruction if its provider has a right, else expire it" in { implicit env =>
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-    withStatusUpdateTriggerPaused {
+    val unfeatured = allocateRandomSvParty("unfeatured")
+    val expiredAt = Instant.now().minusSeconds(60)
+
+    // expiry trigger runs
+    setTriggersWithin(
+      triggersToPauseAtStart = Seq(statusUpdateTrigger, executeTrigger)
+    ) {
       grantFeaturedAppRight(aliceWalletClient)
+      // alice's first: once the expiry trigger has archived the second
+      // instruction, it has also seen hers
       actAndCheck(
-        "the DSO party creates an underlock instruction for alice " +
-          "that expired a minute ago",
-        createUnderlockInstruction(alice, Instant.now().minusSeconds(60)),
+        "the DSO party creates expired instructions for alice, who has a " +
+          "right, and then for a provider without one", {
+          createUnderlockInstruction(alice, expiredAt)
+          createUnderlockInstruction(unfeatured, expiredAt)
+        },
       )(
-        "the instruction is archived and alice's right is suspended",
+        "the expiry trigger archives the second and leaves alice's",
         _ => {
-          underlockInstructionsFor(alice) shouldBe empty
-          isSuspended(alice) shouldBe true
+          underlockInstructionsFor(unfeatured) shouldBe empty
+          underlockInstructionsFor(alice) should have size 1
         },
       )
+    }
+
+    // execute trigger runs
+    setTriggersWithin(
+      triggersToPauseAtStart = Seq(statusUpdateTrigger, expireTrigger)
+    ) {
+      clue("the execute trigger executes alice's expired instruction") {
+        eventually() {
+          underlockInstructionsFor(alice) shouldBe empty
+          isSuspended(alice) shouldBe true
+        }
+      }
     }
   }
 
@@ -204,12 +229,18 @@ class FeaturedAppUnderlockIntegrationTest
   private def withStatusUpdateTriggerPaused[T](block: => T)(implicit
       env: SpliceTestConsoleEnvironment
   ): T =
-    setTriggersWithin(
-      triggersToPauseAtStart = Seq(
-        sv1Backend.dsoAutomation
-          .trigger[FeaturedAppUnderlockStatusUpdateTrigger]
-      )
-    )(block)
+    setTriggersWithin(triggersToPauseAtStart = Seq(statusUpdateTrigger))(block)
+
+  private def statusUpdateTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoAutomation.trigger[FeaturedAppUnderlockStatusUpdateTrigger]
+
+  private def executeTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation
+      .trigger[ExecuteFeaturedAppUnderlockInstructionTrigger]
+
+  private def expireTrigger(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.dsoDelegateBasedAutomation
+      .trigger[ExpireFeaturedAppUnderlockInstructionTrigger]
 
   private def createUnderlockInstruction(
       provider: PartyId,

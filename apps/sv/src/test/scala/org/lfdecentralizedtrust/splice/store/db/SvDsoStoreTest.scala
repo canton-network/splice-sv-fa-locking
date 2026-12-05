@@ -3956,6 +3956,69 @@ class DbSvDsoStoreTest
     }
   }
 
+  "listExpiredFeaturedAppUnderlockInstructions" should {
+
+    def cidsAt(store: SvDsoStore, now: CantonTimestamp, limit: Int = 10) =
+      store
+        .listExpiredFeaturedAppUnderlockInstructions(
+          now,
+          PageLimit.tryCreate(limit),
+        )(TraceContext.empty)
+        .futureValue
+        .map(_.contract.contractId)
+
+    "return expired instructions whose provider has no right" in {
+      val unfeatured = featuredAppUnderlockInstruction(userParty(1))
+      val laterUnfeatured = featuredAppUnderlockInstruction(
+        userParty(2),
+        expiresAt = time(4).toInstant,
+      )
+      // Left for the execute trigger, however long expired.
+      val featured = featuredAppUnderlockInstruction(userParty(3))
+      val doublyFeatured = featuredAppUnderlockInstruction(userParty(5))
+      val otherDso =
+        featuredAppUnderlockInstruction(userParty(1), dso = userParty(4))
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(userParty(3), userParty(5), userParty(5))
+        )(p => dummyDomain.create(featuredAppRight(p))(store.multiDomainAcsStore))
+        _ <- MonadUtil.sequentialTraverse(
+          Seq(
+            unfeatured,
+            laterUnfeatured,
+            featured,
+            doublyFeatured,
+            otherDso,
+          )
+        )(dummyDomain.create(_)(store.multiDomainAcsStore))
+      } yield {
+        // An instruction is not expired at its own expiresAt.
+        cidsAt(store, time(2)) shouldBe empty
+        cidsAt(store, time(3)) shouldBe Seq(unfeatured.contractId)
+        cidsAt(store, time(5)) should contain theSameElementsAs Seq(
+          unfeatured.contractId,
+          laterUnfeatured.contractId,
+        )
+      }
+    }
+
+    "return at most limit instructions" in {
+      val instructions =
+        (1 to 3).map(i => featuredAppUnderlockInstruction(userParty(i)))
+      for {
+        store <- mkStore()
+        _ <- MonadUtil.sequentialTraverse(instructions)(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+      } yield {
+        val result = cidsAt(store, time(3), limit = 2)
+        result should have size 2
+        instructions.map(_.contractId) should contain allElementsOf result
+      }
+    }
+  }
+
   "listFeaturedAppUnderlockStatusChanges" should {
 
     // Different thresholds per kind so the tests show which one applies
