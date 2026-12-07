@@ -109,15 +109,21 @@ object DbActivityRecordMetaStore {
       appLastArchived: Option[Long],
       extraEarliestIngested: Option[Long],
       extraLastArchived: Option[Long],
+      // TODO(#249): snapshot of the store's `extraReady` thunk evaluated
+      // for this read. While `false`, the two match arms below fall back
+      // to the app-side value for an absent extra side.
+      extraReady: Boolean,
   ) {
 
     def earliestIngested: Option[Long] = (appEarliestIngested, extraEarliestIngested) match {
       case (Some(a), Some(e)) => Some(math.max(a, e))
+      case (Some(a), None) if !extraReady => Some(a)
       case _ => None
     }
 
     def lastArchived: Option[Long] = (appLastArchived, extraLastArchived) match {
       case (Some(a), Some(e)) => Some(math.min(a, e))
+      case (Some(a), None) if !extraReady => Some(a)
       case _ => None
     }
 
@@ -149,7 +155,11 @@ object DbActivityRecordMetaStore {
   }
 
   object CombinedMeta {
-    val Empty: CombinedMeta = CombinedMeta(None, None, None, None)
+    // Matches what the combinedMeta() reader produces when both sides are
+    // empty. Guard value is irrelevant here (every accessor requires app
+    // to be Some) but is fixed to match the reader's output so equality
+    // against Empty is not surprising.
+    val Empty: CombinedMeta = CombinedMeta(None, None, None, None, extraReady = false)
   }
 }
 
@@ -164,6 +174,11 @@ class DbActivityRecordMetaStore(
     extraActivityRecordStore: DbExtraActivityRecordStore,
     val ingestionVersions: DbActivityRecordMetaStore.IngestionVersions,
     isFirstSv: Boolean,
+    // TODO(#249): evaluated once per combined-meta read. Returns `true`
+    // once the extra-activity ingestion pipeline is writing extra meta
+    // rows; `false` until then, which makes the combined readers fall
+    // back to app-only semantics when the extra meta row is absent.
+    extraReady: () => Future[Boolean],
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends ActivityRecordMetaStore
@@ -251,30 +266,33 @@ class DbActivityRecordMetaStore(
   ): Future[CombinedMeta] = {
     val codeVersion = ingestionVersions.code
     val userVersion = ingestionVersions.user
-    runQuerySingle(
-      sql"""with app_meta as (
-              select earliest_ingested_round, last_archived_round
-              from #${Tables.appActivityRecordMeta}
-              where history_id = $historyId
-                and activity_ingestion_code_version = $codeVersion
-                and activity_ingestion_user_version = $userVersion
-            ), extra_meta as (
-              select earliest_ingested_round, last_archived_round
-              from #${Tables.extraActivityRecordMeta}
-              where store_id = $extraStoreId
-            )
-            select
-              (select earliest_ingested_round from app_meta),
-              (select last_archived_round   from app_meta),
-              (select earliest_ingested_round from extra_meta),
-              (select last_archived_round   from extra_meta)
-         """.as[(Option[Long], Option[Long], Option[Long], Option[Long])].headOption,
-      "activityRecordMeta.combinedMeta",
-    ).map(
-      _.map { case (appEi, appLa, extraEi, extraLa) =>
-        CombinedMeta(appEi, appLa, extraEi, extraLa)
-      }.getOrElse(CombinedMeta.Empty)
-    )
+    for {
+      ready <- extraReady()
+      rowO <- runQuerySingle(
+        sql"""with app_meta as (
+                select earliest_ingested_round, last_archived_round
+                from #${Tables.appActivityRecordMeta}
+                where history_id = $historyId
+                  and activity_ingestion_code_version = $codeVersion
+                  and activity_ingestion_user_version = $userVersion
+              ), extra_meta as (
+                select earliest_ingested_round, last_archived_round
+                from #${Tables.extraActivityRecordMeta}
+                where store_id = $extraStoreId
+              )
+              select
+                (select earliest_ingested_round from app_meta),
+                (select last_archived_round   from app_meta),
+                (select earliest_ingested_round from extra_meta),
+                (select last_archived_round   from extra_meta)
+           """.as[(Option[Long], Option[Long], Option[Long], Option[Long])].headOption,
+        "activityRecordMeta.combinedMeta",
+      )
+    } yield rowO
+      .map { case (appEi, appLa, extraEi, extraLa) =>
+        CombinedMeta(appEi, appLa, extraEi, extraLa, extraReady = ready)
+      }
+      .getOrElse(CombinedMeta.Empty)
   }
 
   // ============ App-side meta ============
