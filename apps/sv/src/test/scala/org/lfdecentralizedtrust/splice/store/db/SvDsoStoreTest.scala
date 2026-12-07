@@ -3967,38 +3967,34 @@ class DbSvDsoStoreTest
         .futureValue
         .map(_.contract.contractId)
 
-    "return expired instructions whose provider has no right" in {
+    "return expired instructions, whether or not their provider has a right" in {
       val unfeatured = featuredAppUnderlockInstruction(userParty(1))
-      val laterUnfeatured = featuredAppUnderlockInstruction(
+      val featured = featuredAppUnderlockInstruction(userParty(3))
+      val later = featuredAppUnderlockInstruction(
         userParty(2),
         expiresAt = time(4).toInstant,
       )
-      // Left for the execute trigger, however long expired.
-      val featured = featuredAppUnderlockInstruction(userParty(3))
-      val doublyFeatured = featuredAppUnderlockInstruction(userParty(5))
       val otherDso =
         featuredAppUnderlockInstruction(userParty(1), dso = userParty(4))
       for {
         store <- mkStore()
+        _ <- dummyDomain.create(featuredAppRight(userParty(3)))(
+          store.multiDomainAcsStore
+        )
         _ <- MonadUtil.sequentialTraverse(
-          Seq(userParty(3), userParty(5), userParty(5))
-        )(p => dummyDomain.create(featuredAppRight(p))(store.multiDomainAcsStore))
-        _ <- MonadUtil.sequentialTraverse(
-          Seq(
-            unfeatured,
-            laterUnfeatured,
-            featured,
-            doublyFeatured,
-            otherDso,
-          )
+          Seq(unfeatured, featured, later, otherDso)
         )(dummyDomain.create(_)(store.multiDomainAcsStore))
       } yield {
         // An instruction is not expired at its own expiresAt.
         cidsAt(store, time(2)) shouldBe empty
-        cidsAt(store, time(3)) shouldBe Seq(unfeatured.contractId)
+        cidsAt(store, time(3)) should contain theSameElementsAs Seq(
+          unfeatured.contractId,
+          featured.contractId,
+        )
         cidsAt(store, time(5)) should contain theSameElementsAs Seq(
           unfeatured.contractId,
-          laterUnfeatured.contractId,
+          featured.contractId,
+          later.contractId,
         )
       }
     }

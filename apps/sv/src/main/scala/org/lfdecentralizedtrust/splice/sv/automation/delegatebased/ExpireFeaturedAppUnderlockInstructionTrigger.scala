@@ -20,11 +20,11 @@ import scala.jdk.CollectionConverters.*
 
 import ExpireFeaturedAppUnderlockInstructionTrigger.{Task, getStakeholders}
 
-/** Archives the `FeaturedAppUnderlockInstruction`s past their `expiresAt`
-  * whose provider has no `FeaturedAppRight`.
+/** Archives the `FeaturedAppUnderlockInstruction`s past their `expiresAt`.
   *
-  * Instructions whose provider has a right are left to
-  * `ExecuteFeaturedAppUnderlockInstructionTrigger`, however long expired.
+  * An expired instruction could not be executed for its whole lifetime, so
+  * each expiry is logged as a warning. If the provider is still underlocked,
+  * then the status update automation votes again.
   */
 class ExpireFeaturedAppUnderlockInstructionTrigger(
     override protected val svConfig: SvAppBackendConfig,
@@ -87,10 +87,16 @@ class ExpireFeaturedAppUnderlockInstructionTrigger(
         .noDedup
         .withSynchronizerId(dsoRules.domain)
         .yieldUnit()
-    } yield TaskSuccess(
-      s"expired ${instructions.size} underlock instructions " +
-        "without a featured app right"
-    )
+    } yield {
+      instructions.foreach(instruction =>
+        logger.warn(
+          "Expired FeaturedAppUnderlockInstruction " +
+            s"${instruction.contractId.contractId} " +
+            s"for provider ${instruction.payload.provider}"
+        )
+      )
+      TaskSuccess(s"expired ${instructions.size} underlock instructions")
+    }
   }
 }
 

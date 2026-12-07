@@ -1,6 +1,7 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppUnderlockInstruction
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
@@ -21,6 +22,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
   FeaturedAppPermanentUnderlockTrigger,
 }
 import org.lfdecentralizedtrust.splice.util.*
+import org.slf4j.event.Level
 
 import java.time.Instant
 import scala.concurrent.duration.*
@@ -31,7 +33,6 @@ class FeaturedAppUnderlockIntegrationTest
     with WalletTestUtil
     with GovernanceLockTest
     with FeaturedAppUnderlockTestUtil
-    with SvTestUtil
     with TriggerTestUtil {
 
   // The smallest amount a lock can have, so a single lock is enough to meet the threshold
@@ -147,9 +148,8 @@ class FeaturedAppUnderlockIntegrationTest
     }
   }
 
-  "execute an expired instruction if its provider has a right, else expire it" in { implicit env =>
+  "archive an expired instruction by expiring or executing it" in { implicit env =>
     val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
-    val unfeatured = allocateRandomSvParty("unfeatured")
     val expiredAt = Instant.now().minusSeconds(60)
 
     // expiry trigger runs
@@ -157,20 +157,26 @@ class FeaturedAppUnderlockIntegrationTest
       triggersToPauseAtStart = Seq(statusUpdateTrigger, executeTrigger)
     ) {
       grantFeaturedAppRight(aliceWalletClient)
-      // alice's first: once the expiry trigger has archived the second
-      // instruction, it has also seen hers
-      actAndCheck(
-        "the DSO party creates expired instructions for alice, who has a " +
-          "right, and then for a provider without one", {
-          createUnderlockInstruction(alice, expiredAt)
-          createUnderlockInstruction(unfeatured, expiredAt)
-        },
+      loggerFactory.assertEventuallyLogsSeq(
+        SuppressionRule.LevelAndAbove(Level.WARN)
       )(
-        "the expiry trigger archives the second and leaves alice's",
-        _ => {
-          underlockInstructionsFor(unfeatured) shouldBe empty
-          underlockInstructionsFor(alice) should have size 1
-        },
+        actAndCheck(
+          "the DSO party creates an expired instruction for alice, who has " +
+            "a right",
+          createUnderlockInstruction(alice, expiredAt),
+        )(
+          "the expiry trigger archives it, and alice's right is not suspended",
+          _ => {
+            underlockInstructionsFor(alice) shouldBe empty
+            isSuspended(alice) shouldBe false
+          },
+        ),
+        entries =>
+          forAtLeast(1, entries)(
+            _.warningMessage should include(
+              "Expired FeaturedAppUnderlockInstruction"
+            )
+          ),
       )
     }
 
@@ -178,12 +184,16 @@ class FeaturedAppUnderlockIntegrationTest
     setTriggersWithin(
       triggersToPauseAtStart = Seq(statusUpdateTrigger, expireTrigger)
     ) {
-      clue("the execute trigger executes alice's expired instruction") {
-        eventually() {
+      actAndCheck(
+        "the DSO party creates another expired instruction for alice",
+        createUnderlockInstruction(alice, expiredAt),
+      )(
+        "the execute trigger executes it and suspends alice's right",
+        _ => {
           underlockInstructionsFor(alice) shouldBe empty
           isSuspended(alice) shouldBe true
-        }
-      }
+        },
+      )
     }
   }
 
