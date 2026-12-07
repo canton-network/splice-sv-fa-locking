@@ -820,7 +820,9 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
             cidsIgnoring(Set(unlockController)) should contain theSameElementsAs
               Seq(ownerProposal.contractId, faProposal.contractId)
             // None of them observes an unlock proposal.
-            cidsIgnoring(Set(provider, substitutionController, dsoParty)) should contain theSameElementsAs
+            cidsIgnoring(
+              Set(provider, substitutionController, dsoParty)
+            ) should contain theSameElementsAs
               allProposals.map(_.contractId)
           }
         }
