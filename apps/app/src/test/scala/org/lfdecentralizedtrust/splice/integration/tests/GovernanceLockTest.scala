@@ -897,6 +897,23 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       (proposalTuple, proposers, nonProposers)
     }
 
+    /** Wait until the actor's participant and Scan both see the proposal. The proposal may have
+      * been created or updated on another participant, and each action is submitted on the
+      * actor's participant with a choice context served by Scan.
+      */
+    private def awaitProposal[CId <: ContractId[?], View](
+        ops: TokenStandardOps[CId, View],
+        actor: Party,
+        cid: CId,
+    )(getContext: CId => ChoiceContextWithDisclosures): Unit = {
+      eventually() {
+        ops
+          .listTransfers(actor.participant, actor.partyId)
+          .map(_._1.contractId) should contain(cid.contractId)
+      }
+      val _ = eventuallySucceeds()(getContext(cid))
+    }
+
     /** Test acceptance of a proposal, including checks against the governance locks that exist
       * after the proposal is executed.
       */
@@ -932,11 +949,13 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
 
       optProposalBeforeAccept.foreach { case (cid, _) =>
         clue("Scan serves an accept choice context for the proposal") {
-          ops.getAcceptContext(cid).disclosedContracts should not be empty
+          eventuallySucceeds() {
+            ops.getAcceptContext(cid).disclosedContracts should not be empty
+          }
         }
       }
 
-      def expectUpdatedLocks(): Seq[gl.GovernanceLock.Contract] = {
+      def expectUpdatedLocks(): Seq[gl.GovernanceLock.Contract] = eventually() {
         val locks = makeUpdatedLockOwners(parties)
           .flatMap { lockHolder =>
             val transferCidToView: Map[String, (ICId, IView)] =
@@ -972,6 +991,8 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
             Seq.empty[gl.GovernanceLock.Contract],
           )
         ) { case (((accProposalCid, accProposalView), accAcceptors, accLocks), (acceptor, idx)) =>
+          awaitProposal(ops, acceptor, accProposalCid)(ops.getAcceptContext)
+
           // In TSv1 only the receiver of the `TransferInstruction` is authorized to accept the
           // transfer, so we can only use `ops` in that case, otherwise we use `tsv2Operations`
           if (acceptor.partyId.toProtoPrimitive == ops.transferValues.receiver(accProposalView))
@@ -989,13 +1010,17 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
           } else {
             // the proposal remains pending after acceptance
             val updAcceptors = accAcceptors + acceptor.partyId
-            val stillPendingProposal @ (stillPendingProposalCid, stillPendingProposalView) = ops
-              .listTransfers(acceptProposers.head.participant, acceptProposers.head.partyId)
-              .filter { case (_, view) =>
-                ops.transferValues.originalInstructionCid(view) ==
-                  optProposalBeforeAccept.map(_._1)
+            val stillPendingProposal @ (stillPendingProposalCid, stillPendingProposalView) =
+              eventually() {
+                ops
+                  .listTransfers(acceptProposers.head.participant, acceptProposers.head.partyId)
+                  .filter { case (cid, view) =>
+                    cid != accProposalCid &&
+                    ops.transferValues.originalInstructionCid(view) ==
+                      optProposalBeforeAccept.map(_._1)
+                  }
+                  .loneElement
               }
-              .loneElement
             // prove that the proposal is the correct type
             val _ =
               acceptProposers.head.participant.ledger_api_extensions.acs
@@ -1068,12 +1093,16 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       val proposalBeforeReject @ (proposalBeforeRejectCid, _) = optProposalBeforeReject.value
 
       clue("Scan serves a reject choice context for the proposal") {
-        ops.getRejectContext(proposalBeforeRejectCid).disclosedContracts should not be empty
+        eventuallySucceeds() {
+          ops.getRejectContext(proposalBeforeRejectCid).disclosedContracts should not be empty
+        }
       }
 
       val rejectors = makeRejectors(parties)
       rejectors.zipWithIndex.foldLeft((proposalBeforeReject, Set.empty[PartyId])) {
         case (((accProposalCid, accProposalView), accRejectors), (rejector, idx)) =>
+          awaitProposal(ops, rejector, accProposalCid)(ops.getRejectContext)
+
           // In TSv1 only the receiver of the `TransferInstruction` is authorized to reject the
           // transfer, so we can only use `ops` in that case, otherwise we use `tsv2Operations`
           if (rejector.partyId.toProtoPrimitive == ops.transferValues.receiver(accProposalView))
@@ -1087,20 +1116,27 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
 
           if (idx == rejectors.length - 1) {
             // the final rejection archives the proposal and leaves the lock unchanged
-            val lockAfterReject @ (lockAfterRejectCid, _) =
-              ops.listTransfers(lockOwner.participant, lockOwner.partyId).loneElement
-            lockAfterRejectCid.contractId shouldBe origLockCid.contractId
+            val lockAfterReject = eventually() {
+              val lock @ (cid, _) =
+                ops.listTransfers(lockOwner.participant, lockOwner.partyId).loneElement
+              cid.contractId shouldBe origLockCid.contractId
+              lock
+            }
 
             (lockAfterReject, accRejectors)
           } else {
             // the proposal remains pending after rejection
             val updRejectors = accRejectors + rejector.partyId
-            val stillPendingProposal @ (stillPendingProposalCid, stillPendingProposalView) = ops
-              .listTransfers(rejectProposers.head.participant, rejectProposers.head.partyId)
-              .filter { case (_, view) =>
-                ops.transferValues.originalInstructionCid(view) == Some(proposalBeforeRejectCid)
+            val stillPendingProposal @ (stillPendingProposalCid, stillPendingProposalView) =
+              eventually() {
+                ops
+                  .listTransfers(rejectProposers.head.participant, rejectProposers.head.partyId)
+                  .filter { case (cid, view) =>
+                    cid != accProposalCid &&
+                    ops.transferValues.originalInstructionCid(view) == Some(proposalBeforeRejectCid)
+                  }
+                  .loneElement
               }
-              .loneElement
             // prove that the proposal is the correct type
             val _ =
               rejectProposers.head.participant.ledger_api_extensions.acs
@@ -1137,29 +1173,39 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       val proposalBeforeWithdrawCid = optProposalBeforeWithdrawCid.value._1
 
       clue("Scan serves a withdraw choice context for the proposal") {
-        ops.getWithdrawContext(proposalBeforeWithdrawCid).disclosedContracts should not be empty
+        eventuallySucceeds() {
+          ops.getWithdrawContext(proposalBeforeWithdrawCid).disclosedContracts should not be empty
+        }
       }
 
       withdrawProposers.zipWithIndex.foldLeft((proposalBeforeWithdrawCid, Set.empty[PartyId])) {
         case ((accProposalCid, accWithdrawers), (proposer, idx)) =>
+          awaitProposal(ops, proposer, accProposalCid)(ops.getWithdrawContext)
+
           ops.withdrawTransfer(proposer.participant, proposer.richPartyId, accProposalCid)
 
           if (idx == withdrawProposers.length - 1) {
             // the final withdrawal archives the proposal and leaves to lock unchanged
-            val (lockAfterWithdrawCid, _) =
-              ops.listTransfers(lockOwner.participant, lockOwner.partyId).loneElement
-            lockAfterWithdrawCid.contractId shouldBe origLockCid.contractId
+            val lockAfterWithdrawCid = eventually() {
+              val (cid, _) =
+                ops.listTransfers(lockOwner.participant, lockOwner.partyId).loneElement
+              cid.contractId shouldBe origLockCid.contractId
+              cid
+            }
 
             (lockAfterWithdrawCid, accWithdrawers)
           } else {
             // the proposal remains pending after withdrawal
             val updWithdrawers = accWithdrawers + proposer.partyId
-            val (stillPendingProposalCid, stillPendingProposalView) = ops
-              .listTransfers(proposer.participant, proposer.partyId)
-              .filter { case (_, view) =>
-                ops.transferValues.originalInstructionCid(view) == Some(proposalBeforeWithdrawCid)
-              }
-              .loneElement
+            val (stillPendingProposalCid, stillPendingProposalView) = eventually() {
+              ops
+                .listTransfers(proposer.participant, proposer.partyId)
+                .filter { case (cid, view) =>
+                  cid != accProposalCid &&
+                  ops.transferValues.originalInstructionCid(view) == Some(proposalBeforeWithdrawCid)
+                }
+                .loneElement
+            }
             // prove that the proposal is the correct type
             val _ =
               proposer.participant.ledger_api_extensions.acs
