@@ -1731,6 +1731,15 @@ class UserWalletTxLogParser(
   private val governanceLockExecutionChoices: Set[String] =
     governanceLockUnlockChoices ++ governanceLockSubstitutionChoices + governanceLockTransferChoice
 
+  // The templates of the roots that executing a governance lock proposal produces for the parties
+  // that do not see the request: the choice on the target lock, the lock merges, and the unlocks
+  // and relocks of the locked amulets
+  private val governanceLockExecutionRootTemplates: Set[QualifiedName] = Set(
+    governanceLockTemplate,
+    QualifiedName(amuletCodegen.Amulet.COMPANION.getTemplateIdWithPackageId),
+    QualifiedName(amuletCodegen.LockedAmulet.COMPANION.getTemplateIdWithPackageId),
+  )
+
   // The V1 and V2 choices have the same names
   private val transferInstructionUpdateChoices: Set[String] = Set(
     splice.api.token.transferinstructionv2.TransferInstruction.CHOICE_TransferInstruction_Accept.name,
@@ -1863,9 +1872,9 @@ class UserWalletTxLogParser(
         exercised
     }
 
-  /** Parses a transaction in which `execution` executes a governance lock proposal without a
-    * visible request or accept. Like the accept of the proposal, the transaction becomes a single
-    * transfer entry.
+  /** Parses the roots `rootIds` that belong to `execution`, which executes a governance lock
+    * proposal without a visible request or accept. Like the accept of the proposal, these roots
+    * become a single transfer entry.
     */
   private def parseGovernanceLockExecution(
       tree: Transaction,
@@ -1907,7 +1916,35 @@ class UserWalletTxLogParser(
     val rootIds = tx.getRootNodeIds.asScala.toList
     val state = governanceLockExecutionRoot(tx, rootIds) match {
       case Some(execution) =>
-        parseGovernanceLockExecution(tx, rootIds, execution, synchronizerId)
+        // Only the roots that belong to the execution become its transfer entry. Other roots of
+        // the transaction, e.g. of other commands of the same submission, are parsed as usual.
+        val (executionRootIds, otherRootIds) = rootIds.partition(id =>
+          governanceLockExecutionRootTemplates.contains(
+            QualifiedName(tx.getEventsById.get(id).getTemplateId)
+          )
+        )
+        val (otherRootIdsBefore, otherRootIdsAfter) =
+          otherRootIds.partition(_.intValue < execution.getNodeId.intValue)
+        for {
+          before <- parseTrees(
+            tx,
+            otherRootIdsBefore,
+            synchronizerId,
+            ignoreUnexpectedAmuletCreateArchive = false,
+          )
+          executionState <- parseGovernanceLockExecution(
+            tx,
+            executionRootIds,
+            execution,
+            synchronizerId,
+          )
+          after <- parseTrees(
+            tx,
+            otherRootIdsAfter,
+            synchronizerId,
+            ignoreUnexpectedAmuletCreateArchive = false,
+          )
+        } yield before.appended(executionState).appended(after)
       case None =>
         parseTrees(tx, rootIds, synchronizerId, ignoreUnexpectedAmuletCreateArchive = false)
     }
