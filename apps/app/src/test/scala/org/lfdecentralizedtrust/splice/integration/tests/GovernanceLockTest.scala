@@ -776,6 +776,11 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
         LockControllers,
     ) => Option[(CId, View)]
 
+    // The shape of a function used to check the state of the updated governance locks after
+    // proposal execution
+    type CheckUpdatedLocks[CId, View] =
+      (Parties, Seq[(CId, View, gl.GovernanceLock.Contract)]) => Unit
+
     case class TestProposalArgs[CId <: ContractId[?], View](
         // The validator backend on which charlie is onboarded
         charlieValidatorBackend: SpliceTestConsoleEnvironment => ValidatorAppBackendReference =
@@ -812,7 +817,7 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
         // The set of parties that are expected to own locks after the proposal is accepted
         makeUpdatedLockOwners: Parties => List[Party],
         // A function to check the updated set of locks after the proposal is accepted
-        checkUpdatedLocks: (Parties, Seq[(CId, View, gl.GovernanceLock.Contract)]) => Unit,
+        checkUpdatedLocks: CheckUpdatedLocks[CId, View],
     )
 
     private def makeParty(
