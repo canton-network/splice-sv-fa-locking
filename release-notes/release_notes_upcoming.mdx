@@ -54,6 +54,10 @@
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
 
+    - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
+      because the provider is underlocked. This applies to rounds that open while `featuredAppUnderlockEnforcementEnabled`
+      is set in the `governanceLockManagementConfig` of the `DsoRules` config.
+
   - SV App
 
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
