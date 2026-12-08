@@ -69,7 +69,9 @@ type ProposalSummaryProps = BaseProposalSummaryProps &
     | {
         formType: 'revoke-right';
         providerPartyId: string;
-        revokeRight: string;
+        // Absent for votes that name only the provider,
+        // i.e "revoke right instruction" vote.
+        revokeRight?: string;
       }
     | {
         formType: 'config-change';
@@ -232,11 +234,13 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
                 />
               }
             />
-            <ProposalReviewField
-              id="revokeRight"
-              label="Featured Application Contract ID"
-              value={props.revokeRight}
-            />
+            {props.revokeRight !== undefined && (
+              <ProposalReviewField
+                id="revokeRight"
+                label="Featured Application Contract ID"
+                value={props.revokeRight}
+              />
+            )}
           </>
         )}
 
