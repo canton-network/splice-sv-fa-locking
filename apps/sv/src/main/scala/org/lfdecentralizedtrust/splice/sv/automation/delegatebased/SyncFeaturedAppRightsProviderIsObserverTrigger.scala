@@ -14,6 +14,7 @@ import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
   PollingParallelTaskExecutionTrigger,
   TaskOutcome,
+  TaskStale,
   TaskSuccess,
   TriggerContext,
 }
@@ -119,24 +120,33 @@ class SyncFeaturedAppRightsProviderIsObserverTrigger(
       filteredRights <- MonadUtil.sequentialTraverseFilter(task.rights)(right =>
         isStaleRight(right, dsoRules).map(stale => Option.when(!stale)(right))
       )
-      cmd = dsoRules.exercise(
-        _.exerciseDsoRules_SyncFeaturedAppRightsProviderIsObserver(
-          filteredRights.map(_.contractId).asJava,
-          controller,
-        )
-      )
-      _ <- svTaskContext
-        .connection(SpliceLedgerConnectionPriority.Low)
-        .submit(Seq(store.key.svParty), Seq(store.key.dsoParty), cmd)
-        .noDedup
-        .withSynchronizerId(dsoRules.domain)
-        .yieldUnit()
-    } yield TaskSuccess(
-      s"Synced featured app rights, providerShouldObserve = ${providerShouldObserve(dsoRules)}:" +
-        filteredRights
-          .map(right => s"${right.contractId} (provider ${right.payload.provider})")
-          .mkString(", ")
-    )
+      result <-
+        if (filteredRights.isEmpty) Future.successful(TaskStale)
+        else
+          svTaskContext
+            .connection(SpliceLedgerConnectionPriority.Low)
+            .submit(
+              Seq(store.key.svParty),
+              Seq(store.key.dsoParty),
+              dsoRules.exercise(
+                _.exerciseDsoRules_SyncFeaturedAppRightsProviderIsObserver(
+                  filteredRights.map(_.contractId).asJava,
+                  controller,
+                )
+              ),
+            )
+            .noDedup
+            .withSynchronizerId(dsoRules.domain)
+            .yieldUnit()
+            .map(_ =>
+              TaskSuccess(
+                s"Synced featured app rights, providerShouldObserve = ${providerShouldObserve(dsoRules)}:" +
+                  filteredRights
+                    .map(right => s"${right.contractId} (provider ${right.payload.provider})")
+                    .mkString(", ")
+              )
+            )
+    } yield result
 }
 
 object SyncFeaturedAppRightsProviderIsObserverTrigger {
