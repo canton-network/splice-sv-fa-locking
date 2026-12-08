@@ -4,7 +4,12 @@ import BigNumber from 'bignumber.js';
 import { Counter, Trend } from 'k6/metrics';
 
 import { syncRetryUndefined } from '../../utils';
-import { FeaturedAppRightSpec, GetBalanceResponse, damlFeaturedAppKinds } from './models';
+import {
+  FeaturedAppRightSpec,
+  GetBalanceResponse,
+  GetDsoInfoProxyResponse,
+  damlFeaturedAppKinds,
+} from './models';
 import { ValidatorClient } from './validator';
 
 const createOfferLatency = new Trend('create_offer_latency', true);
@@ -14,10 +19,103 @@ const acceptOfferLatency = new Trend('accept_offer_latency', true);
 const transfersCompleted = new Counter('transfers_completed');
 const transfersFailed = new Counter('transfers_failed');
 
-export function doIfOnboarded(validatorClient: ValidatorClient, action: () => void): void {
+// effective_locked_qty also counts pending transfer offers, so lock a bit more than the threshold
+const lockMarginCC = 1000;
+// Default minimumLockAmount of the governance lock config
+const minLockCC = 10000;
+// Below the Daml limit of 100,000,000 CC per tap
+const maxTapCC = 90_000_000;
+
+const dsoInfoCacheMs = 10 * 60 * 1000;
+// Per walletBaseUrl, cached per VU
+const dsoInfoCache: Map<string, { info: GetDsoInfoProxyResponse; checkedAt: number }> = new Map();
+
+function getDsoInfo(validatorClient: ValidatorClient): GetDsoInfoProxyResponse | undefined {
+  const cached = dsoInfoCache.get(validatorClient.validatorBaseUrl);
+  if (cached && Date.now() - cached.checkedAt < dsoInfoCacheMs) {
+    return cached.info;
+  }
+  const info = validatorClient.v0.scanProxy.getDsoInfo();
+  if (info !== undefined) {
+    dsoInfoCache.set(validatorClient.validatorBaseUrl, { info, checkedAt: Date.now() });
+  }
+  return info;
+}
+
+// Taps and locks until the party's full featured app locks reach the lock threshold of the wanted
+// app kind. Returns false if it used this iteration for that, true if the caller can go on.
+function ensureFeaturedAppLock(
+  validatorClient: ValidatorClient,
+  partyId: string,
+  wanted: FeaturedAppRightSpec,
+  isDevNet: boolean,
+): boolean {
+  const info = getDsoInfo(validatorClient);
+  if (info === undefined) {
+    console.warn('Cannot look up the featured app lock threshold');
+    return true;
+  }
+  const cfg = info.dso_rules.contract.payload.config.governanceLockManagementConfig;
+  if (cfg?.featuredAppUnderlockEnforcementEnabled !== true) {
+    // Locks have no effect without enforcement
+    return true;
+  }
+  const threshold = new BigNumber(
+    (() => {
+      switch (wanted.kind) {
+        case 'asset':
+          return cfg.featuredAppAssetLockThreshold ?? '25000000';
+        case 'asset_moving':
+          return cfg.featuredAppAssetMovingLockThreshold ?? '5000000';
+        case 'basic':
+        case undefined:
+          return cfg.featuredAppBasicLockThreshold ?? '5000000';
+      }
+    })(),
+  );
+  const required = threshold.plus(lockMarginCC);
+  const balance = syncRetryUndefined(validatorClient.v0.wallet.getBalance);
+  if (balance === undefined) {
+    return true;
+  }
+  const locked = new BigNumber(balance.effective_locked_qty);
+  if (locked.gte(required)) {
+    return true;
+  }
+  const missing = BigNumber.max(required.minus(locked), minLockCC);
+  const unlocked = new BigNumber(balance.effective_unlocked_qty);
+  if (unlocked.lt(missing)) {
+    if (!isDevNet) {
+      console.warn(`Cannot tap the featured app lock of ${partyId} outside DevNet`);
+      return true;
+    }
+    const tapCC = BigNumber.min(missing.minus(unlocked).plus(lockMarginCC), maxTapCC);
+    // The tap amount is in USD, 5% more absorbs changes of the amulet price
+    const tapUsd = tapCC.times(info.latest_mining_round.contract.payload.amuletPrice).times(1.05);
+    validatorClient.v0.wallet.tap(tapUsd.toFixed(10));
+    return false;
+  }
+  console.log(`Locking ${missing.toFixed(10)} CC for the featured app right of ${partyId}`);
+  validatorClient.v0.wallet.createFeaturedAppLock(missing.toFixed(10), partyId);
+  return false;
+}
+
+export function doIfOnboarded(
+  validatorClient: ValidatorClient,
+  isDevNet: boolean,
+  action: () => void,
+): void {
   const userStatus = validatorClient.v0.wallet.userStatus();
   if (userStatus?.user_onboarded && userStatus?.user_wallet_installed) {
     const wanted = validatorClient.featured;
+    if (
+      wanted &&
+      wanted.lock &&
+      !ensureFeaturedAppLock(validatorClient, userStatus.party_id, wanted, isDevNet)
+    ) {
+      // Lock before the grant, so that the right isn't flagged as underlocked in between
+      return;
+    }
     if (!userStatus.has_featured_app_right && wanted) {
       validatorClient.v0.wallet.selfGrantFeatureAppRight(wanted);
     } else if (userStatus.has_featured_app_right && wanted === false) {

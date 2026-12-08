@@ -86,6 +86,31 @@ export const getAmuletRulesProxyResponse = z.object({
 
 export type GetAmuletRulesProxyResponse = z.infer<typeof getAmuletRulesProxyResponse>;
 
+// Only the fields we need of GET /v1/scan-proxy/dso, in the Daml JSON encoding
+export const getDsoInfoProxyResponse = z.object({
+  latest_mining_round: z.object({
+    contract: z.object({ payload: z.object({ amuletPrice: z.string() }) }),
+  }),
+  dso_rules: z.object({
+    contract: z.object({
+      payload: z.object({
+        config: z.object({
+          governanceLockManagementConfig: z
+            .object({
+              featuredAppUnderlockEnforcementEnabled: z.boolean().nullish(),
+              featuredAppBasicLockThreshold: z.string().nullish(),
+              featuredAppAssetMovingLockThreshold: z.string().nullish(),
+              featuredAppAssetLockThreshold: z.string().nullish(),
+            })
+            .nullish(),
+        }),
+      }),
+    }),
+  }),
+});
+
+export type GetDsoInfoProxyResponse = z.infer<typeof getDsoInfoProxyResponse>;
+
 export const damlFeaturedAppKinds: Record<FeaturedAppKind, string> = {
   basic: 'FAK_Basic',
   asset_moving: 'FAK_AssetMoving',
@@ -97,4 +122,6 @@ export type FeaturedAppRightSpec = {
   kind?: FeaturedAppKind;
   weight?: number;
   opsParties?: string[];
+  /** Whether the provider keeps a governance lock at the lock threshold of its app kind */
+  lock: boolean;
 };
