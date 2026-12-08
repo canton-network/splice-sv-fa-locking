@@ -31,8 +31,7 @@ trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
         .supportsFeaturedAppUnderlock(Seq(dsoParty), CantonTimestamp.now())
         .map { revokeFeaturedAppRightInstruction =>
           FeatureSupportResponse(
-            revokeFeaturedAppRightInstruction =
-              revokeFeaturedAppRightInstruction.supported
+            revokeFeaturedAppRightInstruction = revokeFeaturedAppRightInstruction.supported
           )
         }
     }
