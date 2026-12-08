@@ -260,6 +260,10 @@ export const ProposalDetailsContent: React.FC<ProposalDetailsContentProps> = pro
             <UnfeatureAppSection rightContractId={proposalDetails.proposal.rightContractId} />
           )}
 
+          {proposalDetails.action === 'SRARC_CreateRevokeFeaturedAppRightInstruction' && (
+            <UnfeatureAppInstructionSection provider={proposalDetails.proposal.provider} />
+          )}
+
           {proposalDetails.action === 'SRARC_UpdateFeaturedAppRight' && (
             <UpdateFeatureAppSection
               rightContractId={proposalDetails.proposal.rightContractId}
@@ -932,9 +936,61 @@ const UnfeatureAppSection = ({ rightContractId }: UnfeatureAppSectionProps) => {
         }
         labelId="proposal-details-unfeature-app-label"
       />
+      <FeaturedAppRightStatusItem
+        exists={providerQuery.isSuccess ? providerQuery.data !== null : undefined}
+      />
     </Box>
   );
 };
+
+interface UnfeatureAppInstructionSectionProps {
+  provider: string;
+}
+
+const UnfeatureAppInstructionSection = ({ provider }: UnfeatureAppInstructionSectionProps) => {
+  const governanceReadClient = useGovernanceReadClient();
+  const rightsQuery = useQuery({
+    queryKey: ['featuredAppRightsOfProvider', provider],
+    queryFn: async () => {
+      const response = await governanceReadClient.listFeaturedAppRightsByProvider(provider);
+      return response.featured_app_rights.length > 0;
+    },
+  });
+
+  return (
+    <Box
+      id="proposal-details-unfeature-instruction-section"
+      data-testid="proposal-details-unfeature-instruction-section"
+      sx={{ display: 'contents' }}
+    >
+      <DetailItem
+        label="Provider Party ID"
+        value={
+          <CopyableIdentifier
+            value={provider}
+            size="large"
+            data-testid="proposal-details-unfeature-instruction-value"
+          />
+        }
+        labelId="proposal-details-unfeature-instruction-label"
+      />
+      <FeaturedAppRightStatusItem exists={rightsQuery.isSuccess ? rightsQuery.data : undefined} />
+    </Box>
+  );
+};
+
+// Whether the featured app right, an unfeature vote instruction target, exists now.
+// Rendered only once that is known: `exists` is undefined while loading or
+// when the lookup failed.
+const FeaturedAppRightStatusItem = ({ exists }: { exists: boolean | undefined }) =>
+  exists === undefined ? null : (
+    <DetailItem
+      label="Featured Application Right"
+      value={exists ? 'Exists' : 'Does not exist'}
+      labelId="proposal-details-unfeature-right-status-label"
+      valueId="proposal-details-unfeature-right-status-value"
+    />
+  );
 
 interface UpdateFeatureAppSectionProps {
   rightContractId: string;
