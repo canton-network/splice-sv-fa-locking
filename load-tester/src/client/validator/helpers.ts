@@ -42,18 +42,24 @@ function getDsoInfo(validatorClient: ValidatorClient): GetDsoInfoProxyResponse |
   return info;
 }
 
+// Parties that were already warned about, per VU
+const cannotTapWarned: Set<string> = new Set();
+
 // Taps and locks until the party's full featured app locks reach the lock threshold of the wanted
 // app kind. Returns false if it used this iteration for that, true if the caller can go on.
+// If the lock can't be checked or created, the caller can only go on if the party already has its
+// right, so that we never grant a right without a lock.
 function ensureFeaturedAppLock(
   validatorClient: ValidatorClient,
   partyId: string,
   wanted: FeaturedAppRightSpec,
+  hasRight: boolean,
   isDevNet: boolean,
 ): boolean {
   const info = getDsoInfo(validatorClient);
   if (info === undefined) {
     console.warn('Cannot look up the featured app lock threshold');
-    return true;
+    return hasRight;
   }
   const cfg = info.dso_rules.contract.payload.config.governanceLockManagementConfig;
   const threshold = new BigNumber(
@@ -72,7 +78,7 @@ function ensureFeaturedAppLock(
   const required = threshold.plus(lockMarginCC);
   const balance = syncRetryUndefined(validatorClient.v0.wallet.getBalance);
   if (balance === undefined) {
-    return true;
+    return hasRight;
   }
   const locked = new BigNumber(balance.effective_locked_qty);
   if (locked.gte(required)) {
@@ -82,8 +88,11 @@ function ensureFeaturedAppLock(
   const unlocked = new BigNumber(balance.effective_unlocked_qty);
   if (unlocked.lt(missing)) {
     if (!isDevNet) {
-      console.warn(`Cannot tap the featured app lock of ${partyId} outside DevNet`);
-      return true;
+      if (!cannotTapWarned.has(partyId)) {
+        cannotTapWarned.add(partyId);
+        console.warn(`Cannot tap the featured app lock of ${partyId} outside DevNet`);
+      }
+      return hasRight;
     }
     const tapCC = BigNumber.min(missing.minus(unlocked).plus(lockMarginCC), maxTapCC);
     // The tap amount is in USD, 5% more absorbs changes of the amulet price
@@ -107,7 +116,13 @@ export function doIfOnboarded(
     if (
       wanted &&
       wanted.lock &&
-      !ensureFeaturedAppLock(validatorClient, userStatus.party_id, wanted, isDevNet)
+      !ensureFeaturedAppLock(
+        validatorClient,
+        userStatus.party_id,
+        wanted,
+        userStatus.has_featured_app_right,
+        isDevNet,
+      )
     ) {
       // Lock before the grant, so that the right isn't flagged as underlocked in between
       return;
