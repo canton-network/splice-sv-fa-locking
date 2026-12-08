@@ -30,7 +30,15 @@ export const getBalanceResponse = z.object({
 
 export type GetBalanceResponse = z.infer<typeof getBalanceResponse>;
 
-const transferOfferContract = contract;
+// An AmuletTransferInstruction contract, with only the payload fields we need
+const transferOfferContract = contract.extend({
+  payload: z.object({
+    transfer: z.object({
+      sender: z.string(),
+      amount: z.string(),
+    }),
+  }),
+});
 
 export const listTransferOffersResponse = z.object({
   transfers: z.array(transferOfferContract),

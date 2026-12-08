@@ -19,7 +19,8 @@ const acceptOfferLatency = new Trend('accept_offer_latency', true);
 const transfersCompleted = new Counter('transfers_completed');
 const transfersFailed = new Counter('transfers_failed');
 
-// effective_locked_qty also counts pending transfer offers, so lock a bit more than the threshold
+// Locked amulets that are neither FA locks nor pending transfers (e.g. expired transfer locks) still
+// count, so lock a bit more than the threshold
 const lockMarginCC = 1000;
 // Default minimumLockAmount of the governance lock config
 const minLockCC = 10000;
@@ -80,7 +81,18 @@ function ensureFeaturedAppLock(
   if (balance === undefined) {
     return hasRight;
   }
-  const locked = new BigNumber(balance.effective_locked_qty);
+  // effective_locked_qty counts all locked amulets of the party, but the SV underlock automation
+  // only counts its full featured app locks. Leave out the funds of pending outgoing transfers.
+  // The FA lock itself is a GovernanceLock, so it isn't in this list.
+  const offers = validatorClient.v0.wallet.listTransferOffers();
+  if (offers === undefined) {
+    return hasRight;
+  }
+  const pendingOutgoing = offers.transfers
+    .filter(o => o.payload.transfer.sender === partyId)
+    .reduce((sum, o) => sum.plus(o.payload.transfer.amount), new BigNumber(0));
+  const allLocked = new BigNumber(balance.effective_locked_qty);
+  const locked = allLocked.minus(pendingOutgoing);
   if (locked.gte(required)) {
     return true;
   }
@@ -106,7 +118,7 @@ function ensureFeaturedAppLock(
   }
   console.log(`Locking ${missing.toFixed(10)} CC for the featured app right of ${partyId}`);
   if (validatorClient.v0.wallet.createFeaturedAppLock(missing.toFixed(10), partyId) !== undefined) {
-    waitForBalanceChange(validatorClient, b => new BigNumber(b.effective_locked_qty).gt(locked));
+    waitForBalanceChange(validatorClient, b => new BigNumber(b.effective_locked_qty).gt(allLocked));
   }
   return false;
 }
