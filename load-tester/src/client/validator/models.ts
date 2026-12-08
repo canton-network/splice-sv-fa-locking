@@ -99,6 +99,21 @@ export const getDsoInfoProxyResponse = z.object({
   latest_mining_round: z.object({
     contract: z.object({ payload: z.object({ amuletPrice: z.string() }) }),
   }),
+  amulet_rules: z.object({
+    contract: z.object({
+      payload: z.object({
+        configSchedule: z.object({
+          initialValue: z.object({
+            governanceLockConfig: z
+              .object({
+                minimumLockAmount: z.string().nullish(),
+              })
+              .nullish(),
+          }),
+        }),
+      }),
+    }),
+  }),
   dso_rules: z.object({
     contract: z.object({
       payload: z.object({

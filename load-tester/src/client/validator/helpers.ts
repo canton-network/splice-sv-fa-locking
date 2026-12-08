@@ -23,7 +23,7 @@ const transfersFailed = new Counter('transfers_failed');
 // count, so lock a bit more than the threshold
 const lockMarginCC = 1000;
 // Default minimumLockAmount of the governance lock config
-const minLockCC = 10000;
+const defaultMinLockCC = '10000';
 // Below the Daml limit of 100,000,000 CC per tap
 const maxTapCC = 90_000_000;
 
@@ -96,6 +96,10 @@ function ensureFeaturedAppLock(
   if (locked.gte(required)) {
     return true;
   }
+  const minLockCC = new BigNumber(
+    info.amulet_rules.contract.payload.configSchedule.initialValue.governanceLockConfig
+      ?.minimumLockAmount ?? defaultMinLockCC,
+  );
   const missing = BigNumber.max(required.minus(locked), minLockCC);
   const unlocked = new BigNumber(balance.effective_unlocked_qty);
   if (unlocked.lt(missing)) {
