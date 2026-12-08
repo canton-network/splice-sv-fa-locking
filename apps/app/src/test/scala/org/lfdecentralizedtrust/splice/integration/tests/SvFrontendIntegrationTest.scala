@@ -10,6 +10,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequir
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.{
   SRARC_CreateFeaturedAppConfigUpdateInstruction,
+  SRARC_CreateRevokeFeaturedAppRightInstruction,
   SRARC_OffboardSv,
   SRARC_SetConfig,
 }
@@ -511,11 +512,13 @@ class SvFrontendIntegrationTest
         action: String,
         formPrefix: String,
         effectiveAtThreshold: Boolean = true,
+        expectedAction: Option[String] = None,
     )(
         extraFormOps: WebDriverType => Unit
     )(implicit
         env: SpliceTestConsoleEnvironment
     ): String = clue(s"Creating proposal: $action") {
+      val createdAction = expectedAction.getOrElse(action)
       val requestReasonUrl = "https://new-proposal-url.com/"
       val requestReasonBody = "This is a summary of the proposal"
       val existingProposalTrackingCids =
@@ -539,12 +542,12 @@ class SvFrontendIntegrationTest
         }
         val createdRequest = newRequests
           .find { request =>
-            voteRequestActionName(request) == action
+            voteRequestActionName(request) == createdAction
           }
           .getOrElse {
             val newActions = newRequests.map(voteRequestActionName).distinct.sorted.mkString(", ")
             fail(
-              s"Could not find created vote request for action $action. New vote request actions after submission: [$newActions]"
+              s"Could not find created vote request for action $createdAction. New vote request actions after submission: [$newActions]"
             )
           }
         getTrackingId(createdRequest).contractId
@@ -587,7 +590,7 @@ class SvFrontendIntegrationTest
       }
     }
 
-    "Grant, Update, Amend and Revoke Featured App Right" taggedAs (org.lfdecentralizedtrust.splice.util.Tags.SpliceAmulet_0_1_25) in {
+    "Grant, Update and Amend Featured App Right" taggedAs (org.lfdecentralizedtrust.splice.util.Tags.SpliceAmulet_0_1_25) in {
       implicit env =>
         val providerParty = sv3Backend.getDsoInfo().svParty
         val providerPartyId = providerParty.toProtoPrimitive
@@ -689,12 +692,31 @@ class SvFrontendIntegrationTest
             }
           }
         }
+    }
 
-        // Now create a Revoke proposal by selecting a contract ID from the provider's dropdown.
-        assertCreateProposal("SRARC_RevokeFeaturedAppRight", "revoke-featured-app") {
-          implicit webDriver =>
-            fillOutTextField("revoke-featured-app-partyId", providerPartyId)
-            selectFirstMuiOption("revoke-featured-app-rightCid-dropdown")
+    "Unfeature Application by naming the provider" taggedAs Tags.SpliceDsoGovernance_0_1_33 in {
+      implicit env =>
+        onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+        grantFeaturedAppRight(aliceWalletClient)
+        val providerPartyId = aliceWalletClient.userStatus().party
+
+        // With splice-dso-governance 0.1.33 vetted, the form asks only for the
+        // provider, with no contract-id selector, and the vote names the
+        // provider.
+        val revokeProposalContractId = assertCreateProposal(
+          "SRARC_RevokeFeaturedAppRight",
+          "revoke-featured-app",
+          expectedAction = Some("SRARC_CreateRevokeFeaturedAppRightInstruction"),
+        ) { implicit webDriver =>
+          fillOutTextField("revoke-featured-app-partyId", providerPartyId)
+          find(testId("revoke-featured-app-rightCid-dropdown")) shouldBe None
+        }
+        inside(getVoteRequestForProposal(revokeProposalContractId).payload.action) {
+          case arc: ARC_DsoRules =>
+            inside(arc.dsoAction) { case revoke: SRARC_CreateRevokeFeaturedAppRightInstruction =>
+              revoke.dsoRules_CreateRevokeFeaturedAppRightInstructionValue.provider shouldBe
+                providerPartyId
+            }
         }
     }
 
@@ -1103,35 +1125,6 @@ class SvFrontendIntegrationTest
       val options = webDriver.findElements(By.cssSelector(s"[data-value='$optionValue']"))
       options.size should be > 0
       options.get(0).click()
-    }
-  }
-
-  def selectFirstMuiOption(dropdownId: String)(implicit webDriver: WebDriverType): Unit = {
-    // Reset potentially stale state and retry the full open+select sequence.
-    eventually() {
-      webDriver.findElement(By.tagName("body")).sendKeys(org.openqa.selenium.Keys.ESCAPE)
-
-      val dropdown = webDriver.findElement(By.id(dropdownId))
-      dropdown.getAttribute("aria-disabled") should not be "true"
-      dropdown.click()
-
-      val options = webDriver.findElements(By.cssSelector("li[role='option']"))
-      options.size should be > 0
-      options.get(0).click()
-    }
-  }
-
-  // This helper is required for filling out form fields with long strings.
-  // If those inputs are not chunked, the react throws out warnings with vague messages.
-  def fillOutTextField(elementId: String, text: String, chunkSize: Int = 16)(implicit
-      webDriver: WebDriverType
-  ) = {
-    eventually() {
-      inside(find(id(elementId))) { case Some(element) =>
-        text.grouped(chunkSize).foreach { chunk =>
-          element.underlying.sendKeys(chunk)
-        }
-      }
     }
   }
 
