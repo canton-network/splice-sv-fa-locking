@@ -56,20 +56,16 @@ function ensureFeaturedAppLock(
     return true;
   }
   const cfg = info.dso_rules.contract.payload.config.governanceLockManagementConfig;
-  if (cfg?.featuredAppUnderlockEnforcementEnabled !== true) {
-    // Locks have no effect without enforcement
-    return true;
-  }
   const threshold = new BigNumber(
     (() => {
       switch (wanted.kind) {
         case 'asset':
-          return cfg.featuredAppAssetLockThreshold ?? '25000000';
+          return cfg?.featuredAppAssetLockThreshold ?? '25000000';
         case 'asset_moving':
-          return cfg.featuredAppAssetMovingLockThreshold ?? '5000000';
+          return cfg?.featuredAppAssetMovingLockThreshold ?? '5000000';
         case 'basic':
         case undefined:
-          return cfg.featuredAppBasicLockThreshold ?? '5000000';
+          return cfg?.featuredAppBasicLockThreshold ?? '5000000';
       }
     })(),
   );

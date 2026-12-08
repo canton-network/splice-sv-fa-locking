@@ -97,7 +97,6 @@ export const getDsoInfoProxyResponse = z.object({
         config: z.object({
           governanceLockManagementConfig: z
             .object({
-              featuredAppUnderlockEnforcementEnabled: z.boolean().nullish(),
               featuredAppBasicLockThreshold: z.string().nullish(),
               featuredAppAssetMovingLockThreshold: z.string().nullish(),
               featuredAppAssetLockThreshold: z.string().nullish(),
