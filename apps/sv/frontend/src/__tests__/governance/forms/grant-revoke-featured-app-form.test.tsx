@@ -828,9 +828,7 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     await user.click(submitButton); // submit proposal
 
     await waitFor(() => {
-      expect(captured.body).toContain(
-        '"tag":"SRARC_CreateRevokeFeaturedAppRightInstruction"'
-      );
+      expect(captured.body).toContain('"tag":"SRARC_CreateRevokeFeaturedAppRightInstruction"');
     });
     expect(captured.body).toContain(`"provider":"${provider}"`);
     expect(captured.body).not.toContain('rightCid');

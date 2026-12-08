@@ -429,19 +429,19 @@ describe('Proposal Details Content', () => {
     expect(
       screen.getByTestId('proposal-details-unfeature-instruction-section')
     ).toBeInTheDocument();
-    expect(
-      screen.getByTestId('proposal-details-unfeature-instruction-label').textContent
-    ).toMatch(/Provider Party ID/);
-    expect(
-      screen.getByTestId('proposal-details-unfeature-instruction-value').textContent
-    ).toMatch(/a-party-id::1014912492/);
+    expect(screen.getByTestId('proposal-details-unfeature-instruction-label').textContent).toMatch(
+      /Provider Party ID/
+    );
+    expect(screen.getByTestId('proposal-details-unfeature-instruction-value').textContent).toMatch(
+      /a-party-id::1014912492/
+    );
 
     expect(
       (await screen.findByTestId('proposal-details-unfeature-right-status-value')).textContent
     ).toBe('Exists');
-    expect(
-      screen.getByTestId('proposal-details-unfeature-right-status-label').textContent
-    ).toMatch(/Featured Application Right/);
+    expect(screen.getByTestId('proposal-details-unfeature-right-status-label').textContent).toMatch(
+      /Featured Application Right/
+    );
     expect(screen.queryByTestId('proposal-details-unfeature-app-label')).not.toBeInTheDocument();
   });
 
@@ -475,9 +475,7 @@ describe('Proposal Details Content', () => {
     );
     renderUnfeatureDetails(unfeatureInstructionDetails('a-party-id::1014912492'));
 
-    expect(
-      screen.getByTestId('proposal-details-unfeature-instruction-value')
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('proposal-details-unfeature-instruction-value')).toBeInTheDocument();
     // Give the failing lookup time to settle before checking the row stays absent.
     await new Promise(resolve => setTimeout(resolve, 1000));
     expect(
