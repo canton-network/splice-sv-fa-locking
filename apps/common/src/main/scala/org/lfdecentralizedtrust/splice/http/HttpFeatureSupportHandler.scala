@@ -2,6 +2,7 @@
 
 package org.lfdecentralizedtrust.splice.http
 
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
@@ -9,11 +10,8 @@ import io.opentelemetry.api.trace.Tracer
 import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport
 import org.lfdecentralizedtrust.splice.http.v0.definitions.FeatureSupportResponse
 
-import scala.annotation.nowarn
 import scala.concurrent.{ExecutionContext, Future}
 
-// silence unused warnings to avoid refactoring the code once we have a non-empty set of features again.
-@nowarn("cat=unused")
 trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
 
   protected val packageVersionSupport: PackageVersionSupport
@@ -27,8 +25,15 @@ trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
       tc: TraceContext,
       tracer: Tracer,
   ): Future[FeatureSupportResponse] = {
-    withSpan(s"$workflowId.featureSupport") { _ => _ =>
-      Future.successful(FeatureSupportResponse())
+    withSpan(s"$workflowId.featureSupport") { implicit tc => _ =>
+      packageVersionSupport
+        .supportsFeaturedAppUnderlock(Seq(dsoParty), CantonTimestamp.now())
+        .map { revokeFeaturedAppRightInstruction =>
+          FeatureSupportResponse(
+            revokeFeaturedAppRightInstruction =
+              revokeFeaturedAppRightInstruction.supported
+          )
+        }
     }
 
   }
