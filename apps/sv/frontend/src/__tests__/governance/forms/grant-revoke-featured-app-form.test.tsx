@@ -13,6 +13,7 @@ import dayjs from 'dayjs';
 import { GrantRevokeFeaturedAppForm } from '../../../components/forms/GrantRevokeFeaturedAppForm';
 import { server, svUrl } from '../../setup/setup';
 import { http, HttpResponse } from 'msw';
+import { Route, Routes } from 'react-router';
 import {
   CREATE_PROPOSAL_LABEL_PROPOSAL_TYPE,
   CREATE_PROPOSAL_LABEL_PROVIDER_PARTY_ID,
@@ -394,6 +395,35 @@ describe('Grant Featured App Form', () => {
     });
   });
 
+  test('ignores a change of the revoke right instruction flag', async () => {
+    forgetFeatureSupport();
+    mockRevokeInstructionSupport(false);
+    const user = userEvent.setup();
+    render(
+      <Wrapper>
+        <GrantRevokeFeaturedAppForm selectedAction="SRARC_GrantFeaturedAppRight" />
+      </Wrapper>
+    );
+    await waitFor(() => {
+      expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
+        revokeFeaturedAppRightInstruction: false,
+      });
+    });
+    const summaryInput = screen.getByTestId('grant-featured-app-summary');
+    await user.type(summaryInput, 'Summary of the proposal');
+
+    mockRevokeInstructionSupport(true);
+    // The test query client polls every 500 ms.
+    await waitFor(() => {
+      expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
+        revokeFeaturedAppRightInstruction: true,
+      });
+    });
+
+    expect(screen.queryByTestId('grant-featured-app-type-changed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('grant-featured-app-summary')).toHaveValue('Summary of the proposal');
+  });
+
   test('activity weight rejects negative numbers and more than 10 decimal places', async () => {
     const user = userEvent.setup();
 
@@ -436,14 +466,14 @@ const mockRevokeInstructionSupport = (supported: boolean) =>
 // earlier test cached, so that each test sees its own.
 const forgetFeatureSupport = () => testQueryClient.removeQueries({ queryKey: ['featureSupport'] });
 
-// The form waits for feature support before it renders.
+// The form shows the provider field once the revoke form type is known.
 const renderRevokeForm = async () => {
   render(
     <Wrapper>
       <GrantRevokeFeaturedAppForm selectedAction="SRARC_RevokeFeaturedAppRight" />
     </Wrapper>
   );
-  await screen.findByTestId('revoke-featured-app-form');
+  await screen.findByTestId('revoke-featured-app-partyId');
 };
 
 describe('Revoke Featured App Form, revoke right instruction flag off (legacy)', () => {
@@ -512,6 +542,16 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
     const rightCidDropdown = screen.getByTestId('revoke-featured-app-rightCid-dropdown');
     expect(rightCidDropdown).toBeInTheDocument();
     expect(rightCidDropdown).toBeDisabled();
+  });
+
+  test('shows no error on the empty contract id field of a fresh form', async () => {
+    await renderRevokeForm();
+
+    expect(screen.getByTestId('revoke-featured-app-rightCid')).toHaveTextContent(
+      'Select a featured application contract id'
+    );
+    expect(screen.getByTestId('revoke-featured-app-rightCid-error')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('submit-button')).toBeDisabled();
   });
 
   test('communicates when the provider has no featured app rights to unfeature and keeps submit disabled', async () => {
@@ -716,6 +756,52 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
     });
     expect(requestBody).toContain('"rightCid":"rightCid123"');
   });
+
+  test('asks to fill in the form again when the revoke right instruction flag turns on while editing', async () => {
+    const user = userEvent.setup();
+    await renderRevokeForm();
+    await user.type(screen.getByTestId('revoke-featured-app-summary'), 'Summary of the proposal');
+
+    mockRevokeInstructionSupport(true);
+
+    // The test query client polls every 500 ms.
+    expect(await screen.findByTestId('revoke-featured-app-type-changed')).toHaveTextContent(
+      'Unfeature votes can now name just the provider'
+    );
+    expect(screen.queryByTestId('revoke-featured-app-summary')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('submit-button')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('revoke-featured-app-type-changed-ok'));
+
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-partyId')).toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-rightCid')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-summary')).toHaveValue('');
+  });
+
+  test('keeps loading while the revoke right instruction flag fails to load', async () => {
+    server.use(
+      http.get(`${svUrl}/v0/admin/feature-support`, () =>
+        HttpResponse.json({ error: 'Service Unavailable' }, { status: 503 })
+      )
+    );
+    render(
+      <Wrapper>
+        <GrantRevokeFeaturedAppForm selectedAction="SRARC_RevokeFeaturedAppRight" />
+      </Wrapper>
+    );
+
+    // The query refetches every 500 ms, so it may have failed more than
+    // once by the time waitFor checks.
+    await waitFor(() => {
+      expect(testQueryClient.getQueryState(['featureSupport'])?.errorUpdateCount).toBeGreaterThan(
+        0
+      );
+    });
+    expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-partyId')).not.toBeInTheDocument();
+    expect(screen.getByTestId('submit-button')).toBeDisabled();
+  });
 });
 
 describe('Revoke Featured App Form, revoke right instruction flag on', () => {
@@ -834,6 +920,108 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     expect(captured.body).not.toContain('rightCid');
   });
 
+  test('asks to fill in the form again when the revoke right instruction flag turns off on the review page', async () => {
+    const captured = captureVoteRequest();
+    const user = userEvent.setup();
+    await renderProviderOnlyForm();
+
+    await fillOutForm(user, provider);
+    const submitButton = screen.getByTestId('submit-button');
+    await waitFor(() => {
+      expect(submitButton).not.toBeDisabled();
+    });
+    await user.click(submitButton); // review proposal
+    expect(screen.getByText(PROPOSAL_REVIEW_TITLE)).toBeInTheDocument();
+
+    mockRevokeInstructionSupport(false);
+
+    // The test query client polls every 500 ms.
+    expect(await screen.findByTestId('revoke-featured-app-type-changed')).toHaveTextContent(
+      'Unfeature votes must name a featured application contract ID again'
+    );
+    expect(screen.queryByText(PROPOSAL_REVIEW_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('submit-button')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('revoke-featured-app-type-changed-ok'));
+
+    expect(screen.getByTestId('revoke-featured-app-rightCid-dropdown')).toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-partyId')).toHaveValue('');
+    expect(screen.getByTestId('submit-button')).toBeDisabled();
+    expect(captured.body).toBe('');
+  });
+
+  // Holds the vote request until the returned function is called, then
+  // answers it with the given status.
+  const holdVoteRequest = (status: number) => {
+    const { promise: block, resolve: release } = Promise.withResolvers<void>();
+    server.use(
+      http.post(`${svUrl}/v0/admin/sv/voterequest/create`, async () => {
+        await block;
+        return status === 200
+          ? HttpResponse.json({})
+          : HttpResponse.json({ error: 'Service Unavailable' }, { status });
+      })
+    );
+    return release;
+  };
+
+  // Submits the vote and turns the flag off while the vote request is held.
+  const submitThenTurnFlagOff = async (user: ReturnType<typeof userEvent.setup>) => {
+    await fillOutForm(user, provider);
+    const submitButton = screen.getByTestId('submit-button');
+    await waitFor(() => {
+      expect(submitButton).not.toBeDisabled();
+    });
+    await user.click(submitButton); // review proposal
+    await user.click(submitButton); // submit proposal
+
+    mockRevokeInstructionSupport(false);
+    // The test query client polls every 500 ms.
+    await waitFor(() => {
+      expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
+        revokeFeaturedAppRightInstruction: false,
+      });
+    });
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+  };
+
+  test('lets a vote request in flight succeed when the revoke right instruction flag turns off', async () => {
+    const release = holdVoteRequest(200);
+    const user = userEvent.setup();
+    render(
+      <Wrapper initialEntries={['/create']}>
+        <Routes>
+          <Route
+            path="/create"
+            element={<GrantRevokeFeaturedAppForm selectedAction="SRARC_RevokeFeaturedAppRight" />}
+          />
+          <Route path="/governance/proposals" element={<div data-testid="proposals-page" />} />
+        </Routes>
+      </Wrapper>
+    );
+    await waitForProviderOnlyForm();
+
+    await submitThenTurnFlagOff(user);
+    release();
+
+    await screen.findByText('Successfully submitted the proposal');
+    expect(await screen.findByTestId('proposals-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+  });
+
+  test('asks to fill in the form again once a vote request in flight fails after the revoke right instruction flag turned off', async () => {
+    const release = holdVoteRequest(503);
+    const user = userEvent.setup();
+    await renderProviderOnlyForm();
+
+    await submitThenTurnFlagOff(user);
+    release();
+
+    expect(await screen.findByTestId('revoke-featured-app-type-changed')).toHaveTextContent(
+      'Unfeature votes must name a featured application contract ID again'
+    );
+  });
+
   test('shows a loading state until the revoke right instruction flag is known', async () => {
     let requested = false;
     const { promise: block, resolve: release } = Promise.withResolvers<void>();
@@ -851,21 +1039,13 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     );
 
     await waitFor(() => expect(requested).toBe(true));
+    expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
     expect(screen.queryByTestId('revoke-featured-app-partyId')).not.toBeInTheDocument();
     expect(screen.queryByTestId('revoke-featured-app-rightCid-dropdown')).not.toBeInTheDocument();
+    expect(screen.getByTestId('submit-button')).toBeDisabled();
 
     release();
     await waitForProviderOnlyForm();
-  });
-
-  test('falls back to the legacy form when the revoke right instruction flag fails to load', async () => {
-    server.use(
-      http.get(`${svUrl}/v0/admin/feature-support`, () =>
-        HttpResponse.json({ error: 'Service Unavailable' }, { status: 503 })
-      )
-    );
-    await renderRevokeForm();
-
-    expect(screen.getByTestId('revoke-featured-app-rightCid-dropdown')).toBeInTheDocument();
+    expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
   });
 });
