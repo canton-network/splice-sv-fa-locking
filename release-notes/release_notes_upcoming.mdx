@@ -50,9 +50,22 @@
       `/registry/transfer-instruction/v2/transfer-factory`) now return the synchronizer's `DedicatedSynchronizer`
       contract in the choice context under the `dedicated-synchronizer` key. The synchronizer's paymaster needs it
       to buy traffic for the synchronizer through the token standard.
+    - Added the option to load the update history before a Scan's history start from its own bulk storage,
+      `bulkStorage.updateHistoryLoad.enabled` in the Scan Helm chart. It is off by default.
+      When it is on, every SV but the founding SV stops backfilling update history from other SVs, and Scan does not
+      start unless both bulk storage buckets are configured and `bulkStorage.backfilling.enabled` is on too.
+      That new value of the Scan Helm chart copies the bulk storage objects before the Scan's history start from
+      other SVs. It is off by default.
 
     - Add `/v1/vote-requests` and `/v1/vote-requests/{tracking_cid}`, which return the open vote requests
       with their created event blobs.
+    - Add `/v1/vote-results` and `/v1/vote-results/count`, which list and count the results of closed vote requests.
+      They replace `/v0/admin/sv/voteresults` and `/v0/admin/sv/voteresults/count`, which are now deprecated.
+      Unlike the deprecated endpoints, they only serve vote results once the Scan holds all of them since the start
+      of the network (and fail with 503 until then), and they encode them like the JSON Ledger API does, which is
+      the same on every Scan regardless of its version. Each vote result also comes with the update id, record time and
+      synchronizer of the transaction that closed the vote request, and the contract id of the `DsoRules` at that time.
+      See the API documentation of `/v0/admin/sv/voteresults` for all differences.
 
     - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
       because the provider is underlocked. This applies to rounds that open while `featuredAppUnderlockEnforcementEnabled`
@@ -60,12 +73,28 @@
 
   - SV App
 
+    - Fix sequencer pruning, which stopped on SVs whose Scan has update history from before Splice 0.10.4:
+      since 0.10.4 the SV app skipped it without a warning. Sequencers that were not pruned in the meantime are
+      pruned again after the upgrade.
+    - Added the metrics `splice_sequencer_pruning_unpruned_span_hours` and `splice_sequencer_pruning_retention_hours`:
+      the hours of history the sequencer holds, and the configured retention period. The first staying well above
+      the second means that sequencer pruning is not running or is failing. Both are shown on the Sequencer Pruning
+      dashboard.
+
     - Removed the legacy "Update Featured Application Metadata (use before Splice 0.10.0)" proposal option from the SV UI.
       Use "Update Featured Application Metadata" instead. Existing votes of the old type are still displayed.
     - The SV UI supports the votes to register, update and archive a dedicated synchronizer and its paymaster.
 
     - `POST /v0/admin/validator/onboarding/prepare` rejects a `party_hint` that is not a valid Canton identifier with 400.
     - Add a "Burn Unclaimed Rewards" proposal type to the SV UI.
+
+    - The SV app config option `static-parameters-overrides` on a synchronizer node overrides static synchronizer
+      parameters such as `required-signing-algorithm-specs` and `required-signing-key-specs` when the SV app initializes
+      a new sequencer: on `local-synchronizer-nodes.successor` for a logical synchronizer upgrade, and on
+      `local-synchronizer-nodes.current` for a roll-forward upgrade. Set it, e.g. through an `ADDITIONAL_CONFIG_*`
+      entry in the `splice-sv-node` Helm chart's `additionalEnvVars`, only as agreed among the SVs: all SVs must set
+      identical values, as clients reject sequencers whose static parameters differ from the others'. The SV app checks
+      the overrides against the supported crypto schemes when it starts.
 
     - Support changing the `governanceLockManagementConfig` fields in `DsoRules` config vote requests.
 
@@ -167,7 +196,12 @@
 
     - **Breaking** The Docker Compose validator now enables participant Admin API authentication when started with `-a`.
       The `--enable-participant-admin-api-auth` flag of `start.sh` has been removed; pass `--disable-participant-admin-api-auth`
-      to keep running without authentication.
+      to keep running without authentication. Running with auth now requires one additional environment variable, `ADMIN_API_USER`.
+      For Auth0 users this can be set to `${VALIDATOR_AUTH_CLIENT_ID}@clients`.
+
+    - `splice-validator`: `SPLICE_APP_VALIDATOR_SCAN_ADDRESS` and `SPLICE_APP_UI_POLL_INTERVAL` are now rendered as empty
+      strings instead of `null` when `scanAddress` (not allowed with `scanClient`) or `uiPollInterval` is unset.
+      The rendered Deployments now pass `kubeconform` and other schema validation. Runtime behavior is unchanged.
 
 {/* If you introduce any breaking changes in the next minor release,
     then in addition to the release notes as above,
