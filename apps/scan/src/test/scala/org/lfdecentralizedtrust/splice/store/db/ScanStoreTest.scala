@@ -516,6 +516,106 @@ abstract class ScanStoreTest
       }
     }
 
+    "TransferFactory_Transfer for a governance lock" should {
+      val owner = userParty(1)
+
+      // The owner transfers its lock, so the factory lookup discloses the lock's LockedAmulet
+      // on a best-effort basis
+      def getTransferLockFactory(ingestLockedAmulet: Boolean) = {
+        val locked = lockedAmulet(owner, BigDecimal(10), 1, BigDecimal(0))
+        val lock = governanceLock(owner, 1, lockedAmuletCid = locked.contractId)
+        val rules = externalPartyAmuletRules()
+        val memo = GovernanceLockUtil.Memo.encodeFields(
+          Map(
+            GovernanceLockUtil.Memo.requestKey -> GovernanceLockUtil.Memo.transferRequest,
+            GovernanceLockUtil.Memo.lockKindKey -> GovernanceLockUtil.LockKind.SuperValidator.kind,
+            GovernanceLockUtil.Memo.lockSubjectKey -> "sv1",
+          )
+        )
+        val choiceArgs = new splice.api.token.transferinstructionv1.TransferFactory_Transfer(
+          dsoParty.toProtoPrimitive,
+          new splice.api.token.transferinstructionv1.Transfer(
+            owner.toProtoPrimitive,
+            GovernanceLockUtil.lockManagerParty.toProtoPrimitive,
+            BigDecimal(5).bigDecimal,
+            new splice.api.token.holdingv1.InstrumentId(dsoParty.toProtoPrimitive, "Amulet"),
+            Instant.EPOCH,
+            time(2).toInstant,
+            Collections.emptyList(),
+            new splice.api.token.metadatav1.Metadata(
+              Map(TokenStandardMetadata.reasonMetaKey -> memo).asJava
+            ),
+          ),
+          new splice.api.token.metadatav1.ExtraArgs(
+            new splice.api.token.metadatav1.ChoiceContext(Collections.emptyMap()),
+            new splice.api.token.metadatav1.Metadata(Collections.emptyMap()),
+          ),
+        )
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(amuletRules())(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(rules)(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(dsoRules(dsoParty))(store.multiDomainAcsStore)
+          _ <- MonadUtil.sequentialTraverse((0L to 2L).toList)(round =>
+            dummyDomain.create(openMiningRound(dsoParty, round, 1.0, opensAt = Instant.EPOCH))(
+              store.multiDomainAcsStore
+            )
+          )
+          _ <-
+            if (ingestLockedAmulet)
+              dummyDomain.create(locked)(store.multiDomainAcsStore).map(_ => ())
+            else Future.unit
+          _ <- dummyDomain.create(lock, createdEventSignatories = Seq(dsoParty, owner))(
+            store.multiDomainAcsStore
+          )
+          handler = new HttpTokenStandardTransferInstructionHandler(
+            store,
+            ChoiceContextContractFetcher.createStoreWithLedgerFallback(
+              ChoiceContextContractFetcher.StoreContractFetcherWithLedgerFallbackConfig(
+                enabled = false
+              ),
+              store,
+              mockLedgerConnection(),
+              clock,
+              loggerFactory,
+            ),
+            clock,
+            loggerFactory,
+          )(parallelExecutionContext, NoReportingTracerProvider.tracer)
+          result <- handler
+            .getTransferFactory(v1.Resource.GetTransferFactoryResponse)(
+              v1.definitions.GetFactoryRequest(
+                choiceArguments = io.circe.parser
+                  .parse(choiceArgs.toJson)
+                  .fold(err => fail(s"Invalid choice arguments: $err"), identity)
+              )
+            )(traceContext)
+            .transform(Success(_))
+        } yield (result, rules, locked)
+      }
+
+      "disclose the lock's LockedAmulet" in {
+        getTransferLockFactory(ingestLockedAmulet = true).map { case (result, rules, locked) =>
+          inside(result) { case Success(v1.Resource.GetTransferFactoryResponseOK(factory)) =>
+            factory.factoryId shouldBe rules.contractId.contractId
+            factory.choiceContext.disclosedContracts.map(_.contractId) should contain(
+              locked.contractId.contractId
+            )
+          }
+        }
+      }
+
+      "not fail if the lock's LockedAmulet is missing" in {
+        getTransferLockFactory(ingestLockedAmulet = false).map { case (result, rules, locked) =>
+          inside(result) { case Success(v1.Resource.GetTransferFactoryResponseOK(factory)) =>
+            factory.factoryId shouldBe rules.contractId.contractId
+            factory.choiceContext.disclosedContracts.map(_.contractId) should not contain
+              locked.contractId.contractId
+          }
+        }
+      }
+    }
+
     "lookupTransferPreapprovalByParty" should {
       "return the TransferPreapproval contract signed by the specified party if available" in {
         val wanted = transferPreapproval(userParty(1), providerParty(1), time(0), time(1))

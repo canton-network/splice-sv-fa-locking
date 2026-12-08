@@ -185,14 +185,11 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
         },
       )
 
-  private def makeLockMemo(entries: List[(String, String)]): String =
-    GovernanceLockUtil.memoPrefix + entries.map { case (k, v) => s"$k=$v" }.mkString("&")
-
   private def commonLockMemoEntries(
       lockKind: GovernanceLockUtil.LockKind,
       lockSubject: String,
-  ): List[(String, String)] =
-    List(
+  ): Map[String, String] =
+    Map(
       GovernanceLockUtil.Memo.lockKindKey -> lockKind.kind,
       GovernanceLockUtil.Memo.lockSubjectKey -> lockSubject,
     )
@@ -202,8 +199,8 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       lockKind: GovernanceLockUtil.LockKind,
       lockSubject: String,
   )(data: A): String =
-    makeLockMemo(
-      List(GovernanceLockUtil.Memo.requestKey -> lockRequest.request) ++
+    GovernanceLockUtil.Memo.encodeFields(
+      Map(GovernanceLockUtil.Memo.requestKey -> lockRequest.request) ++
         commonLockMemoEntries(lockKind, lockSubject) ++
         lockRequest.memoEntries(data)
     )
@@ -213,7 +210,7 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       lockSubject: String,
       lockStatus: GovernanceLockUtil.LockStatus,
   ): String =
-    makeLockMemo(
+    GovernanceLockUtil.Memo.encodeFields(
       commonLockMemoEntries(lockKind, lockSubject) ++
         Map(GovernanceLockUtil.Memo.lockStatusKey -> lockStatus.status)
     )
@@ -223,8 +220,8 @@ trait GovernanceLockTest extends TokenStandardTest with WalletTestUtil {
       lockKind: GovernanceLockUtil.LockKind,
       lockSubject: String,
   ): String =
-    makeLockMemo(
-      List(GovernanceLockUtil.Memo.requestKey -> "accept-to-transfer-lock") ++
+    GovernanceLockUtil.Memo.encodeFields(
+      Map(GovernanceLockUtil.Memo.requestKey -> "accept-to-transfer-lock") ++
         commonLockMemoEntries(lockKind, lockSubject) ++
         Map(GovernanceLockUtil.Memo.lockStatusKey -> GovernanceLockUtil.LockStatus.Locked.status)
     )

@@ -218,6 +218,9 @@ object GovernanceLockUtil {
     val substitutionControllersKey = "substitution-controllers"
     val vestingControllersKey = "vesting-controllers"
 
+    def encodeFields(fields: Fields): String =
+      memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
+
     def parseFields(memo: String): Either[String, Fields] =
       memo
         .stripPrefix(memoPrefix)
