@@ -228,6 +228,20 @@ export const ActionView: React.FC<{
           </>
         );
       }
+      case 'SRARC_CreateRevokeFeaturedAppRightInstruction': {
+        return (
+          <>
+            <ActionValueTable
+              actionType={actionType}
+              actionName={dsoAction.tag}
+              valuesMap={{
+                Provider: <PartyId partyId={dsoAction.value.provider} />,
+              }}
+            />
+            {getConfirmationDialog(confirmationDialogProps, expiresAt)}
+          </>
+        );
+      }
       case 'SRARC_SetConfig': {
         return (
           <>
