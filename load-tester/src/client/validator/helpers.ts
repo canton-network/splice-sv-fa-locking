@@ -46,6 +46,12 @@ function getDsoInfo(validatorClient: ValidatorClient): GetDsoInfoProxyResponse |
 // Parties that were already warned about, per VU
 const cannotTapWarned: Set<string> = new Set();
 
+const sufficientLockCacheMs = 10 * 60 * 1000;
+// Per party, the required amount that its locks were last seen to reach, cached per VU.
+// Locks don't shrink by themselves and the load tester never removes them, so we skip the balance
+// check until the entry gets old or the required amount changes.
+const sufficientLockCache: Map<string, { required: string; checkedAt: number }> = new Map();
+
 // Taps and locks until the party's full featured app locks reach the lock threshold of the wanted
 // app kind. Returns false if it used this iteration for that, true if the caller can go on.
 // If the lock can't be checked or created, the caller can only go on if the party already has its
@@ -77,6 +83,14 @@ function ensureFeaturedAppLock(
     })(),
   );
   const required = threshold.plus(lockMarginCC);
+  const cached = sufficientLockCache.get(partyId);
+  if (
+    cached &&
+    cached.required === required.toFixed(10) &&
+    Date.now() - cached.checkedAt < sufficientLockCacheMs
+  ) {
+    return true;
+  }
   const balance = syncRetryUndefined(validatorClient.v0.wallet.getBalance);
   if (balance === undefined) {
     return hasRight;
@@ -94,6 +108,7 @@ function ensureFeaturedAppLock(
   const allLocked = new BigNumber(balance.effective_locked_qty);
   const locked = allLocked.minus(pendingOutgoing);
   if (locked.gte(required)) {
+    sufficientLockCache.set(partyId, { required: required.toFixed(10), checkedAt: Date.now() });
     return true;
   }
   const minLockCC = new BigNumber(
