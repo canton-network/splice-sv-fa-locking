@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
 import cats.Monad
 import cats.syntax.foldable.*
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
@@ -55,10 +56,25 @@ class SyncFeaturedAppRightsProviderIsObserverTrigger(
   private val batchSize =
     svConfig.delegatelessAutomationSyncFeaturedAppRightsProviderIsObserverBatchSize
 
+  /** The target `providerIsObserver` value, or `None` if the switch-over time is within
+    * `clockSkewAutomationDelay` of now. The Daml choice computes the target from the ledger time,
+    * which can be on the other side of the switch-over than our clock within that window.
+    */
   private def providerShouldObserve(
       dsoRules: AssignedContract[DsoRules.ContractId, DsoRules]
-  ): Boolean =
-    !SwitchOverTimes.hideFeaturedAppRightFromProvider(context.clock, dsoRules.payload)
+  ): Option[Boolean] = {
+    val now = context.clock.now
+    val skew = context.config.clockSkewAutomationDelay.asJava
+    def hasSwitchedOverAsOf(asOf: CantonTimestamp) =
+      SwitchOverTimes.hasSwitchedOverAsOf(
+        asOf,
+        dsoRules.payload,
+        SwitchOverTimes.HideFeaturedAppRightFromProvider,
+      )
+    val switchedOverEarliest = hasSwitchedOverAsOf(now.minus(skew))
+    val switchedOverLatest = hasSwitchedOverAsOf(now.plus(skew))
+    Option.when(switchedOverEarliest == switchedOverLatest)(!switchedOverEarliest)
+  }
 
   // The provider needs a splice-amulet version that has `providerIsObserver`.
   private def providerSupportsSync(right: Right)(implicit tc: TraceContext): Future[Boolean] =
@@ -75,17 +91,21 @@ class SyncFeaturedAppRightsProviderIsObserverTrigger(
       )
 
   private def getAndFilterRights()(implicit tc: TraceContext): Future[Seq[Right]] =
-    for {
-      dsoRules <- store.getDsoRules()
-      shouldObserve = providerShouldObserve(dsoRules)
-      allRights <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
-        shouldObserve,
-        PageLimit.tryCreate(context.config.parallelism * batchSize),
-      )
-      filteredRights <- MonadUtil.sequentialTraverseFilter(allRights)(right =>
-        providerSupportsSync(right).map(Option.when(_)(right))
-      )
-    } yield filteredRights
+    store.getDsoRules().flatMap { dsoRules =>
+      providerShouldObserve(dsoRules) match {
+        case None => Future.successful(Seq.empty)
+        case Some(shouldObserve) =>
+          for {
+            allRights <- store.listOutOfSyncProviderObservedFeaturedAppRightsSample(
+              shouldObserve,
+              PageLimit.tryCreate(context.config.parallelism * batchSize),
+            )
+            filteredRights <- MonadUtil.sequentialTraverseFilter(allRights)(right =>
+              providerSupportsSync(right).map(Option.when(_)(right))
+            )
+          } yield filteredRights
+      }
+    }
 
   override protected def retrieveTasks()(implicit tc: TraceContext): Future[Seq[Task]] =
     for {
@@ -99,30 +119,36 @@ class SyncFeaturedAppRightsProviderIsObserverTrigger(
 
   private def isStaleRight(
       right: Right,
-      dsoRules: AssignedContract[DsoRules.ContractId, DsoRules],
-  )(implicit tc: TraceContext): Future[Boolean] = {
-    val shouldObserve = providerShouldObserve(dsoRules)
-
+      shouldObserve: Boolean,
+  )(implicit tc: TraceContext): Future[Boolean] =
     Future
       .successful(FeaturedAppRightUtil.providerIsObserver(right.payload) == shouldObserve)
       .orM(store.multiDomainAcsStore.containsArchived(Seq(right.contractId)))
       .orM(providerSupportsSync(right).map(!_))
-  }
 
   override protected def isStaleTask(task: Task)(implicit tc: TraceContext): Future[Boolean] =
-    store.getDsoRules().flatMap(dsoRules => task.rights.forallM(isStaleRight(_, dsoRules)))
+    store
+      .getDsoRules()
+      .flatMap(dsoRules =>
+        providerShouldObserve(dsoRules) match {
+          case None => Future.successful(true)
+          case Some(shouldObserve) => task.rights.forallM(isStaleRight(_, shouldObserve))
+        }
+      )
 
   override protected def completeTaskAsDsoDelegate(task: Task, controller: String)(implicit
       tc: TraceContext
   ): Future[TaskOutcome] =
     for {
       dsoRules <- store.getDsoRules()
-      filteredRights <- MonadUtil.sequentialTraverseFilter(task.rights)(right =>
-        isStaleRight(right, dsoRules).map(stale => Option.when(!stale)(right))
+      optShouldObserve = providerShouldObserve(dsoRules)
+      filteredRights <- optShouldObserve.fold(Future.successful(Seq.empty[Right]))(shouldObserve =>
+        MonadUtil.sequentialTraverseFilter(task.rights)(right =>
+          isStaleRight(right, shouldObserve).map(stale => Option.when(!stale)(right))
+        )
       )
-      result <-
-        if (filteredRights.isEmpty) Future.successful(TaskStale)
-        else
+      result <- optShouldObserve match {
+        case Some(shouldObserve) if filteredRights.nonEmpty =>
           svTaskContext
             .connection(SpliceLedgerConnectionPriority.Low)
             .submit(
@@ -140,12 +166,14 @@ class SyncFeaturedAppRightsProviderIsObserverTrigger(
             .yieldUnit()
             .map(_ =>
               TaskSuccess(
-                s"Synced featured app rights, providerShouldObserve = ${providerShouldObserve(dsoRules)}:" +
+                s"Synced featured app rights, providerShouldObserve = $shouldObserve: " +
                   filteredRights
                     .map(right => s"${right.contractId} (provider ${right.payload.provider})")
                     .mkString(", ")
               )
             )
+        case _ => Future.successful(TaskStale)
+      }
     } yield result
 }
 
