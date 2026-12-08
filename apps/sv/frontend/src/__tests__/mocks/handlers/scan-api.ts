@@ -26,7 +26,9 @@ export const buildScanMock = (scanUrl: string): HttpHandler[] => [
   dsoInfoHandler(scanUrl),
 
   http.get(`${scanUrl}/v0/feature-support`, () => {
-    return HttpResponse.json<FeatureSupportResponse>({});
+    return HttpResponse.json<FeatureSupportResponse>({
+      revoke_featured_app_right_instruction: true,
+    });
   }),
 
   http.get(`${scanUrl}/v1/vote-requests`, () => {
