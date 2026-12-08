@@ -1891,6 +1891,10 @@ class UserWalletTxLogParser(
         val choice = execution.getChoice
         if (governanceLockUnlockChoices.contains(choice))
           unlockExecutionState(tree, execution, events, childState)
+        // The stakeholders of only the proposer's lock of a substitution, e.g. its controllers,
+        // see the split of that lock but no unlock, and no unlocked balance changes
+        else if (!childState.entries.exists(_.isInstanceOf[BalanceChangeTxLogEntry]))
+          childState
         else if (governanceLockSubstitutionChoices.contains(choice))
           substitutionExecutionState(tree, execution, events, childState)
         else {
