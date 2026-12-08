@@ -3,7 +3,8 @@
 
 import { ActionRequiringConfirmation } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import { useSearchParams } from 'react-router';
-import { useDsoInfos } from '../../contexts/SvContext';
+import { Loading } from '@canton-network/splice-common-frontend';
+import { useDsoInfos, useFeatureSupport } from '../../contexts/SvContext';
 import dayjs from 'dayjs';
 import {
   activityWeightToOptional,
@@ -94,6 +95,7 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
   const [showConfirmation, setShowConfirmation] = useState(false);
   const picker = useFeaturedAppRightPicker(readClient);
   const mutation = useProposalMutation();
+  const featureSupport = useFeatureSupport();
 
   // TODO(#1819): use either search params or props and not both.
   const formAction: GrantRevokeFeaturedAppActions =
@@ -106,6 +108,29 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
       ? GRANT_REVOKE_FEATURED_APP_CONFIG.SRARC_RevokeFeaturedAppRight.rightCidFieldTitle
       : undefined;
   const createProposalAction = createProposalActions.find(a => a.value === formAction);
+  const isRevoke = formAction === 'SRARC_RevokeFeaturedAppRight';
+  // Once the underlock automation is in place, it can replace a provider's
+  // FeaturedAppRight with a new contract, so a "revoke right" vote that names
+  // the right's contract id can go stale before it executes. Instead, the
+  // vote names only the provider and creates a
+  // RevokeFeaturedAppRightInstruction. The trigger that executes it archives
+  // whichever FeaturedAppRight the provider has at that time.
+  const revokeByInstruction =
+    isRevoke && featureSupport.data?.revokeFeaturedAppRightInstruction === true;
+  const revokeByContractId = isRevoke && !featureSupport.isPending && !revokeByInstruction;
+
+  const validateRevokeProviderHasRight = async (value: string) => {
+    if (validatePartyId(value)) return undefined;
+
+    try {
+      const response = await readClient.listFeaturedAppRightsByProvider(value);
+      return response.featured_app_rights.length === 0
+        ? 'This provider has no featured application right'
+        : undefined;
+    } catch {
+      return 'Could not load featured application rights for this provider';
+    }
+  };
 
   const validateGrantProviderExists = async (value: string) => {
     if (formAction !== 'SRARC_GrantFeaturedAppRight') return undefined;
@@ -158,15 +183,26 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
             },
           },
         }),
-        SRARC_RevokeFeaturedAppRight: formValues => ({
-          tag: 'ARC_DsoRules',
-          value: {
-            dsoAction: {
-              tag: 'SRARC_RevokeFeaturedAppRight',
-              value: { rightCid: formValues.rightCid as ContractId<FeaturedAppRight> },
-            },
-          },
-        }),
+        SRARC_RevokeFeaturedAppRight: formValues =>
+          revokeByInstruction
+            ? {
+                tag: 'ARC_DsoRules',
+                value: {
+                  dsoAction: {
+                    tag: 'SRARC_CreateRevokeFeaturedAppRightInstruction',
+                    value: { provider: formValues.partyId },
+                  },
+                },
+              }
+            : {
+                tag: 'ARC_DsoRules',
+                value: {
+                  dsoAction: {
+                    tag: 'SRARC_RevokeFeaturedAppRight',
+                    value: { rightCid: formValues.rightCid as ContractId<FeaturedAppRight> },
+                  },
+                },
+              },
       };
 
       const action = actionMap[formAction](value);
@@ -191,7 +227,7 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
   });
 
   useEffect(() => {
-    if (formAction !== 'SRARC_RevokeFeaturedAppRight') return;
+    if (!revokeByContractId) return;
 
     const currentRightCid = form.state.values.rightCid;
     const hasSelectedOption = picker.rightOptions.some(option => option.value === currentRightCid);
@@ -199,11 +235,17 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
 
     const nextRightCid = picker.rightOptions.length === 1 ? picker.rightOptions[0].value : '';
     form.setFieldValue('rightCid', nextRightCid);
-  }, [form, formAction, picker.rightOptions]);
+  }, [form, revokeByContractId, picker.rightOptions]);
 
   const partyId = useStore(form.store, state => state.values.partyId);
   const providerHasNoRights =
     picker.providerSearched && picker.rightOptions.length === 0 && !validatePartyId(partyId);
+
+  // Don't show the contract-id form before the revoke right instruction flag
+  // is known.
+  if (isRevoke && featureSupport.isPending) {
+    return <Loading />;
+  }
 
   return (
     <>
@@ -226,7 +268,7 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
             appKind={form.state.values.appKind}
             opsParties={form.state.values.opsParties}
             providerPartyId={form.state.values.partyId}
-            revokeRight={form.state.values.rightCid}
+            revokeRight={revokeByInstruction ? undefined : form.state.values.rightCid}
             onEdit={() => setShowConfirmation(false)}
             onSubmit={() => {}}
           />
@@ -329,7 +371,31 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
               />
             )}
 
-            {formAction === 'SRARC_RevokeFeaturedAppRight' && (
+            {revokeByInstruction && (
+              <form.AppField
+                name="partyId"
+                validators={{
+                  onChange: ({ value }) => validatePartyId(value),
+                  onChangeAsyncDebounceMs: 500,
+                  onChangeAsync: ({ value }) => validateRevokeProviderHasRight(value),
+                }}
+              >
+                {field => (
+                  <field.TextField
+                    title={providerFieldTitle}
+                    id={`${testIdPrefix}-partyId`}
+                    scrollableIdentifier
+                    subtitle={
+                      field.state.meta.isValidating
+                        ? 'Checking featured application rights...'
+                        : undefined
+                    }
+                  />
+                )}
+              </form.AppField>
+            )}
+
+            {revokeByContractId && (
               <>
                 <form.AppField
                   name="partyId"

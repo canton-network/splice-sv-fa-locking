@@ -22,7 +22,7 @@ import { requireOperatorConfig, SvConfigProvider, useSvConfig } from '../utils';
 import { UserEvent } from '@testing-library/user-event';
 import { scanUrl } from './setup/setup';
 
-const testQueryClient = new QueryClient({
+export const testQueryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchInterval: 500,
