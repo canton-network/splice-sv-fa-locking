@@ -100,6 +100,16 @@
     - SV app automation now merges a provider's duplicate featured app rights into one, up to 100 at a time.
       It checks every minute by default (`merge-featured-app-rights-interval`).
 
+    - Once `splice-dso-governance` 0.1.32 is vetted, the SV UI's
+      "Unfeature Application" form asks only for the provider and creates
+      an `SRARC_CreateRevokeFeaturedAppRightInstruction` vote. Until then,
+      it creates `SRARC_RevokeFeaturedAppRight` votes for a picked contract
+      id. The SV and Scan UIs display both votes, and the SV UI's vote
+      details show whether the targeted featured app right still exists.
+      The SV app and Scan report the switch as
+      `revoke_featured_app_right_instruction` in their feature-support
+      endpoints.
+
   - Validator
 
     - Fix bug causing the validator app to retry renewing transfer preapprovals that have already expired.

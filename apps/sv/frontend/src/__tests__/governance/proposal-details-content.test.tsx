@@ -476,7 +476,8 @@ describe('Proposal Details Content', () => {
     renderUnfeatureDetails(unfeatureInstructionDetails('a-party-id::1014912492'));
 
     expect(screen.getByTestId('proposal-details-unfeature-instruction-value')).toBeInTheDocument();
-    // Give the failing lookup time to settle before checking the row stays absent.
+    // Give the failing lookup time to settle before checking that the row
+    // stays absent.
     await new Promise(resolve => setTimeout(resolve, 1000));
     expect(
       screen.queryByTestId('proposal-details-unfeature-right-status-value')
