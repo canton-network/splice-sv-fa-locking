@@ -3,7 +3,7 @@
 import BigNumber from 'bignumber.js';
 import { Counter, Trend } from 'k6/metrics';
 
-import { syncRetryUndefined } from '../../utils';
+import { syncRetryUndefined, syncRetryUntil } from '../../utils';
 import {
   FeaturedAppRightSpec,
   GetBalanceResponse,
@@ -97,12 +97,29 @@ function ensureFeaturedAppLock(
     const tapCC = BigNumber.min(missing.minus(unlocked).plus(lockMarginCC), maxTapCC);
     // The tap amount is in USD, 5% more absorbs changes of the amulet price
     const tapUsd = tapCC.times(info.latest_mining_round.contract.payload.amuletPrice).times(1.05);
-    validatorClient.v0.wallet.tap(tapUsd.toFixed(10));
+    if (validatorClient.v0.wallet.tap(tapUsd.toFixed(10))) {
+      waitForBalanceChange(validatorClient, b =>
+        new BigNumber(b.effective_unlocked_qty).gt(unlocked),
+      );
+    }
     return false;
   }
   console.log(`Locking ${missing.toFixed(10)} CC for the featured app right of ${partyId}`);
-  validatorClient.v0.wallet.createFeaturedAppLock(missing.toFixed(10), partyId);
+  if (validatorClient.v0.wallet.createFeaturedAppLock(missing.toFixed(10), partyId) !== undefined) {
+    waitForBalanceChange(validatorClient, b => new BigNumber(b.effective_locked_qty).gt(locked));
+  }
   return false;
+}
+
+// Waits until the wallet store has ingested a tap or lock request of this iteration, so that the
+// next iteration doesn't tap or lock the same amount again. On a timeout, the next iteration
+// checks the balance again. This doesn't coordinate VUs: two VUs that pick the same user at the
+// same time can both lock the missing amount.
+function waitForBalanceChange(
+  validatorClient: ValidatorClient,
+  changed: (balance: GetBalanceResponse) => boolean,
+): void {
+  syncRetryUntil(validatorClient.v0.wallet.getBalance, b => b !== undefined && changed(b));
 }
 
 export function doIfOnboarded(

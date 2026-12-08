@@ -210,12 +210,18 @@ export class ValidatorClient {
           )
           .then(resp => jsonStringDecoder(listTransferOffersResponse, resp.body));
       },
-      tap: (amount: string): void => {
-        this.http.post.success(
-          `${this.validatorBaseUrl}/api/validator/v0/wallet/tap`,
-          JSON.stringify({ amount }),
-          { retry: false, headers: this.headers() },
-        );
+      // Returns whether the tap succeeded
+      tap: (amount: string): boolean => {
+        return this.http.post
+          .success(
+            `${this.validatorBaseUrl}/api/validator/v0/wallet/tap`,
+            JSON.stringify({ amount }),
+            {
+              retry: false,
+              headers: this.headers(),
+            },
+          )
+          .then(resp => resp.status === 200);
       },
       userStatus: (): UserStatusResponse | undefined => {
         return this.http.get
