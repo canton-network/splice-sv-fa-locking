@@ -176,6 +176,10 @@ testMintSvRewardsFailures = do
   expectFailureContaining "'svRewardCouponPercentage' is less than 'zero'"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with percentage = -0.1)
 
+  -- At least one coupon must be given.
+  expectFailureContaining "At least one SV reward coupon is given"
+    =<< submitMintSvRewardsIntoLock env rounds (validRequest with coupons = [])
+
   -- Coupons of another beneficiary cannot be minted, even when disclosed to the owner.
   bobCouponD <- queryDisclosure' bob bobCoupon
   expectFailureContaining "Contract group identifier mismatch"
