@@ -13,23 +13,21 @@ import Splice.Amulet
 import Splice.AmuletRules
 import Splice.Api.RewardAssignmentV1 qualified as Api.RewardAssignmentV1
 import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyMetadata)
-import Splice.Testing.Utils (emptyExtraArgs, expectErrorId, expectMessageContains, submitMustFail'')
+import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_MintSvRewardsIntoLockResult(..))
+import Splice.GovernanceLock (FullLockSpecification(..), GovernanceLockKind(..), requireFullLock)
+import Splice.GovernanceLock.Controllers (makeControllersSpecification, makeGovernanceLockControllers)
+import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
+import Splice.Testing.Utils (discloseMany', emptyExtraArgs, expectErrorId, expectMessageContains, submitMustFail'')
 import Splice.Round
 import Splice.Util
 import Splice.Wallet.MintingDelegation
 import Splice.Wallet.Install
 import Splice.ValidatorLicense
 
-import Splice.Scripts.Util
-
-import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_MintSvRewardsIntoLockResult(..))
-import Splice.GovernanceLock (FullLockSpecification(..), GovernanceLockKind(..), requireFullLock)
-import Splice.GovernanceLock.Controllers (makeControllersSpecification, makeGovernanceLockControllers)
 import Splice.Scripts.TestGovernanceLocks (expectSuccess, fullLockSpecification, tsv1Operations, testEnvRegistries, submitWithTransferContext, assertFromSome, checkHolding', expectFailureContaining)
 import Splice.Scripts.TestGovernanceLockSvRewards (SvRewardRounds(..), MintSvRewardsRequest(..), createSvRewardCoupons, prepareSvRewardRounds, mintSvRewardsRequest, expectedSvRewardSplit, checkSingleSvLock, getExternalPartyAmuletRulesWithDisclosure, svRewardTopUpArgs)
 import Splice.Scripts.TokenStandard.TestAmuletTokenStandardTestEnv
-import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
-import Splice.Testing.Utils (discloseMany')
+import Splice.Scripts.Util
 
 testMintingDelegation : Script ()
 testMintingDelegation = do
