@@ -268,7 +268,7 @@ svRewardTopUpArgs : SvRewardRounds -> [ContractId SvRewardCoupon] -> Decimal -> 
 svRewardTopUpArgs rounds svRewardCoupons svRewardCouponPercentage = SvRewardCouponTopUpArgs with
   svRewardCoupons
   svRewardCouponPercentage
-  openingMiningRound = rounds.openRoundCid
+  openMiningRound = rounds.openRoundCid
   issuingMiningRounds = Map.singleton rounds.issuingRound.round rounds.issuingRoundCid
 
 -- | Submits `ExternalPartyAmuletRules_MintSvRewardsIntoLock` as the request's owner.

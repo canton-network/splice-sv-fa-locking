@@ -523,7 +523,7 @@ data SvRewardCouponTopUpArgs = SvRewardCouponTopUpArgs with
     svRewardCouponPercentage : Decimal
       -- ^ Percentage (specified as a number between 0.0 and 1.0) of the SV reward coupons
       -- minting allowance to top-up a governance lock with. The remainder is returned as change.
-    openingMiningRound : ContractId OpenMiningRound
+    openMiningRound : ContractId OpenMiningRound
     issuingMiningRounds : Map.Map Round (ContractId IssuingMiningRound)
   deriving (Eq, Show, Serializable)
 
@@ -1153,7 +1153,7 @@ getSvRewardInputAmuletAndChange SvRewardCouponTopUpArgs{..} forOwner transferEve
   let dso = forOwner.dso
 
   let transferContext = TransferContext with
-        openMiningRound = openingMiningRound
+        openMiningRound
         issuingMiningRounds
         validatorRights = Map.empty
         featuredAppRight = None
