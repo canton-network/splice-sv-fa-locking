@@ -53,7 +53,7 @@ export const configSchema = z
     // The load tester never removes locks: after a change of this setting or of the order of
     // featuredAppRights, users that locked before keep their locks. Reset their parties to get
     // the users without a lock that this setting asks for.
-    featuredAppRightsWithoutLockPercentage: z.number().min(0).max(100).default(0),
+    featuredAppRightsWithoutLockPercentage: z.number().min(0).max(100).default(50),
     validators: z.array(validatorSchema).min(1),
     test: z.object({
       duration: z.string().min(1),
