@@ -12,6 +12,7 @@ module Splice.GovernanceLock.Request (
   GovernanceLockRequestTag(..),
   governanceLockRequestTagToText,
   parseGovernanceLockRequestTSv1,
+  requireGovernanceLockKindWithinTextLimits,
 
   -- * Parsers (for testing only)
   governanceLockMemoParser,

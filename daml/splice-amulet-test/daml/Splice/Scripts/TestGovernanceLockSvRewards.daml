@@ -7,6 +7,7 @@ module Splice.Scripts.TestGovernanceLockSvRewards where
 import DA.Assert ((===))
 import DA.List.Total (last)
 import DA.Map qualified as Map
+import DA.Text qualified as Text
 import DA.Time
 
 import Daml.Script
@@ -164,6 +165,10 @@ testMintSvRewardsFailures = do
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with kind = GLK_FeaturedApp bob)
   expectFailureContaining "SV reward coupons can only fund SV locks"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with kind = GLK_ProvisionalFeaturedApp bob)
+
+  -- The SV name must be within the text limits, as in a TSv1 lock request.
+  expectFailureContaining "svName must be at most 255 characters long, but has length 256"
+    =<< submitMintSvRewardsIntoLock env rounds (validRequest with kind = GLK_SuperValidatorRightsOwner (Text.implode (replicate 256 "s")))
 
   -- The percentage must be between 0.0 and 1.0.
   expectFailureContaining "'svRewardCouponPercentage' is greater than 'one'"

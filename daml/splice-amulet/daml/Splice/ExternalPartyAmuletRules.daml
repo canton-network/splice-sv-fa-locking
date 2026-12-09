@@ -33,7 +33,7 @@ import Splice.AmuletAllocationV2 as AmuletAllocationV2
 import Splice.AmuletTransferInstruction
 import Splice.AmuletRules
 import Splice.GovernanceLock (FullLockSpecification, GovernanceLock(..), governanceLock_lockForGovernance_impl, lockManagerParty, SvRewardCouponTopUpArgs, TopUpFunds(..), unfeaturedPaymentContextAndConfigFromChoiceContext)
-import Splice.GovernanceLock.Request (governanceLock_transferFactoryV1_transferImpl)
+import Splice.GovernanceLock.Request (governanceLock_transferFactoryV1_transferImpl, requireGovernanceLockKindWithinTextLimits)
 import Splice.DecentralizedSynchronizer (MemberTrafficPurchase(..), parseTrafficPurchaseMemo)
 import Splice.Round (OpenMiningRound(..))
 import Splice.TextLimits qualified as TextLimits
@@ -159,6 +159,8 @@ template ExternalPartyAmuletRules
       controller owner
       do
         checkExpectedDso dso expectedDso
+        -- Checked as in a TSv1 lock request, so that later TSv1 requests on the lock do not fail
+        requireGovernanceLockKindWithinTextLimits specification.kind
         (context, state) <- unfeaturedPaymentContextAndConfigFromChoiceContext dso extraArgs.context
         (_, lockCid, changeHolding) <- governanceLock_lockForGovernance_impl
           dso
