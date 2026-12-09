@@ -17,6 +17,7 @@ import Splice.Testing.Utils (emptyExtraArgs, expectErrorId, expectMessageContain
 import Splice.Round
 import Splice.Util
 import Splice.Wallet.MintingDelegation
+import Splice.Wallet.Install
 import Splice.ValidatorLicense
 
 import Splice.Scripts.Util
@@ -726,6 +727,63 @@ testMintingDelegation_TopUpGovernanceLock_requiresExistingLock = do
     =<< submitTopUpGovernanceLockWithSpec env rounds delegate delegationCid request FullLockSpecification with
       kind = svKind
       controllers = makeGovernanceLockControllers (Some $ makeControllersSpecification [[delegate]]) None None
+
+-- | A local party's validator mints the party's SV rewards into the party's existing SV lock in a wallet batch.
+testWalletAppInstall_MintSvRewardsIntoLock : Script ()
+testWalletAppInstall_MintSvRewardsIntoLock = do
+  env@(TestEnv {..}) <- setupTest
+  let endUser = alice
+      validator = charlie
+      registry = registriesEnv.amuletV2
+      dso = instrId.admin
+      svKind = GLK_SuperValidatorRightsOwner "TestSV"
+      weight = 1000
+
+  AmuletRegistryV2.tapFaucet registry endUser 30000.0
+  _ <- expectSuccess $
+    tsv1Operations.governanceLock (testEnvRegistries env) endUser 20000.0 (fullLockSpecification svKind)
+  install <- submit (actAs endUser <> actAs validator) $ createCmd WalletAppInstall with
+    dsoParty = dso
+    validatorParty = validator
+    endUserName = "alice"
+    endUserParty = endUser
+
+  [coupon] <- createSvRewardCoupons dso provider1 endUser [weight]
+  rounds <- prepareSvRewardRounds dso
+  [(amuletRulesCid, _)] <- query @AmuletRules dso
+  (rulesCid, rulesD) <- getExternalPartyAmuletRulesWithDisclosure registry
+  now <- getTime
+  let executeBatch specification =
+        submitWithTransferContext registry
+          (actAs validator <> readAs endUser <> discloseMany' (rulesD <> rounds.disclosures))
+          \choiceContext -> exerciseCmd install WalletAppInstall_ExecuteBatch with
+            -- Not used by the operation
+            context = PaymentTransferContext with
+              amuletRules = amuletRulesCid
+              context = TransferContext with
+                openMiningRound = rounds.openRoundCid
+                issuingMiningRounds = Map.empty
+                validatorRights = Map.empty
+                featuredAppRight = None
+            inputs = []
+            operations = [CO_MintSvRewardsIntoLock with
+              externalPartyAmuletRulesCid = rulesCid
+              specification
+              topUpArgs = svRewardTopUpArgs rounds [coupon] 0.7
+              requestedAt = now
+              extraArgs = ExtraArgs with context = choiceContext; meta = emptyMetadata]
+
+  -- The validator cannot create a new lock for the end user.
+  expectFailureContaining "The owner has an existing lock with the given specification"
+    =<< executeBatch FullLockSpecification with kind = GLK_SuperValidatorRightsOwner "OtherSV"; controllers = None
+
+  specification <- requireFullLock $ fullLockSpecification svKind
+  WalletAppInstall_ExecuteBatchResult{outcomes = [COO_MintSvRewardsIntoLock result]} <- expectSuccess $ executeBatch specification
+
+  let (locked, change) = expectedSvRewardSplit rounds.issuingRound [weight] 0.7
+  checkSingleSvLock endUser result.lockCid (20000.0 + locked)
+  changeCid <- assertFromSome "Expected change for a 70% top-up" result.changeHolding
+  checkHolding' endUser changeCid change
 
 -- | Creates an accepted minting delegation from `beneficiary` to `delegate`.
 createMintingDelegation : Party -> Party -> Party -> Time -> Script (ContractId MintingDelegation)

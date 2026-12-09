@@ -26,6 +26,8 @@ import Splice.TextLimits
 import Splice.Types
 import Splice.AmuletRules
 import Splice.DecentralizedSynchronizer
+import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_MintSvRewardsIntoLock(..), ExternalPartyAmuletRules_MintSvRewardsIntoLockResult(..))
+import Splice.GovernanceLock (FullLockSpecification, SvRewardCouponTopUpArgs)
 
 import Splice.Wallet.Payment
 import Splice.Wallet.Subscriptions
@@ -106,6 +108,19 @@ executeAmuletOperationRec executionContext inputs prevResults (operation::remain
         amount
         description
       handleResultTransferPreapprovalSend result
+    CO_MintSvRewardsIntoLock externalPartyAmuletRulesCid specification topUpArgs requestedAt extraArgs -> do
+      result <- exercise externalPartyAmuletRulesCid ExternalPartyAmuletRules_MintSvRewardsIntoLock with
+        owner = executionContext.endUser
+        specification
+        topUpArgs
+        requestedAt
+        -- The validator acts for the end user, so it may only top up a lock that the end user created.
+        requireExistingLock = True
+        expectedDso = Some executionContext.dso
+        extraArgs
+      -- The top-up does not use the batch inputs, so pass them on together with the liquid change.
+      let change = optional [] (\amulet -> [InputAmulet amulet]) result.changeHolding
+      handleResultMultiChange COO_MintSvRewardsIntoLock (result, inputs <> change)
   where
     context : PaymentTransferContext
     context = executionContext.paymentContext
@@ -303,6 +318,15 @@ data AmuletOperation
       providerFeaturedAppRightCid : Optional (ContractId FeaturedAppRight)
       amount : Decimal
       description : Optional Text
+  -- Mints SV reward coupons of the end user and locks a share of the minted amount in an existing SV lock
+  -- of the end user. The rest is returned as liquid change.
+  | CO_MintSvRewardsIntoLock with
+      externalPartyAmuletRulesCid : ContractId ExternalPartyAmuletRules
+      specification : FullLockSpecification
+        -- ^ Specification of the existing SV lock to top up.
+      topUpArgs : SvRewardCouponTopUpArgs
+      requestedAt : Time
+      extraArgs : ExtraArgs
   deriving (Eq, Show, Serializable)
 
 -- Enum of the possible outcomes of operating on a amulet through the wallet.
@@ -326,6 +350,7 @@ data AmuletOperationOutcome
   | COO_AcceptTransferPreapprovalProposal (ContractId TransferPreapproval)
   | COO_RenewTransferPreapproval (ContractId TransferPreapproval)
   | COO_TransferPreapprovalSend (Optional (ContractId Amulet))
+  | COO_MintSvRewardsIntoLock ExternalPartyAmuletRules_MintSvRewardsIntoLockResult
   deriving (Eq, Show, Serializable)
 
 data WalletAppInstall_ExecuteBatchResult = WalletAppInstall_ExecuteBatchResult
