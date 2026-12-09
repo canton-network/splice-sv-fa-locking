@@ -837,6 +837,21 @@ trait SvDsoStore
     splice.governancelock.substitution.GovernanceLockSubstitution,
   ]
 
+  def listExpiredUnlockProposals(
+      unavailablePartiesStore: Option[UnavailablePartiesStore]
+  ): ListExpiredContracts[
+    splice.governancelock.unlock.UnlockProposal.ContractId,
+    splice.governancelock.unlock.UnlockProposal,
+  ] =
+    multiDomainAcsStore.listExpiredFromPayloadExpiry(
+      splice.governancelock.unlock.UnlockProposal.COMPANION,
+      unavailablePartiesStore,
+      ignoredPartyArrayJsonPaths = Seq(
+        "$.specification.owner",
+        "$.specification.fullSpec.controllers.unlockControllers.controllers[*][*]",
+      ),
+    )
+
   def listExpiredAnsEntries(
       unavailablePartiesStore: Option[UnavailablePartiesStore]
   ): ListExpiredContracts[
@@ -1960,6 +1975,17 @@ object SvDsoStore {
           contract,
           governanceLockType = Some(lockType.storeValue),
           governanceLockSubject = Some(lockSubject),
+          contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
+        )
+      },
+      mkFilter(splice.governancelock.unlock.UnlockProposal.COMPANION)(
+        co => co.payload.specification.dso == dso,
+        versionGuard = { case (pkgVersionSupport, now) =>
+          (tc) => pkgVersionSupport.supportsGovernanceLockCustomControllers(Seq(dsoParty), now)(tc)
+        },
+      ) { contract =>
+        DsoAcsStoreRowData(
+          contract,
           contractExpiresAt = Some(Timestamp.assertFromInstant(contract.payload.expiresAt)),
         )
       },

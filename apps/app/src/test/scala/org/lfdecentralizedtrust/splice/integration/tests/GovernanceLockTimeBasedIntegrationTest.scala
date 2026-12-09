@@ -24,6 +24,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.{
   ExpireGovernanceLockSubstitutionTrigger,
   ExpireGovernanceLockTransferTrigger,
+  ExpireUnlockProposalTrigger,
   ExpireVestingLockTrigger,
 }
 import org.lfdecentralizedtrust.splice.sv.config.InitialGovernanceLockConfig
@@ -90,6 +91,7 @@ class GovernanceLockTimeBasedIntegrationTest
           _.withPausedTrigger[ExpireGovernanceLockTransferTrigger]
             .withPausedTrigger[ExpireGovernanceLockSubstitutionTrigger]
             .withPausedTrigger[ExpireVestingLockTrigger]
+            .withPausedTrigger[ExpireUnlockProposalTrigger]
         )(config)
       )
 
@@ -736,6 +738,65 @@ class GovernanceLockTimeBasedIntegrationTest
       }
   }
 
+  "ExpireUnlockProposalTrigger archives expired unlock proposals" taggedAs Tags.SpliceAmulet_0_1_26 in {
+    implicit env =>
+      val trigger = sv1Backend.dsoDelegateBasedAutomation.trigger[ExpireUnlockProposalTrigger]
+      val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      val charlieParty = onboardWalletUser(charlieWalletClient, aliceValidatorBackend)
+      val alice = RichPartyId.local(aliceParty)
+      val aliceParticipant = aliceValidatorBackend.participantClientWithAdminToken
+      // alice cannot unlock without charlie, so her unlock stays a pending proposal
+      val controllers = LockControllers(unlockControllers = List(List(aliceParty, charlieParty)))
+      // The proposal expires at its vesting start time
+      val vestingStartTime = getLedgerTime.plus(vestingDuration).toInstant
+
+      aliceWalletClient.tap(walletAmuletToUsd(lockAmount * 2))
+      tsv1Operations.createGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        lockSubject,
+        lockAmount,
+        controllers,
+      )
+
+      actAndCheck(
+        "alice proposes to unlock her lock",
+        tsv1Operations
+          .unlockGovernanceLock(
+            aliceParticipant,
+            NonEmptyList.one(alice),
+            lockKind,
+            lockSubject,
+            unlockAmount = lockAmount,
+            vestingStartTime = vestingStartTime,
+            targetLockOwner = Some(aliceParty),
+            controllers,
+          )
+          .value,
+      )(
+        "SvDsoStore ingests the UnlockProposal",
+        _ => listUnlockProposals should have length 1,
+      )
+
+      clue("The proposal is not yet expired, so the trigger has no work") {
+        runExpectingNoTask(trigger)
+        listUnlockProposals should have length 1
+      }
+
+      // The trigger reads `now` 5s behind the clock (`clockSkewAutomationDelay`), so step well past
+      // `vestingStartTime`.
+      advanceTime(vestingDuration.plusSeconds(10))
+
+      clue("The trigger archives the expired proposal and leaves the lock untouched") {
+        runUntilTaskSucceeds(trigger)
+        listUnlockProposals shouldBe empty
+        governanceLocks(aliceParticipant, aliceParty).map(lock =>
+          BigDecimal(lock._2.amount)
+        ) shouldBe Seq(lockAmount)
+      }
+  }
+
   "a received lock is merged with the receiver's own lock when transferred on, and the final receiver can unlock and withdraw it" in {
     implicit env =>
       val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
@@ -1065,6 +1126,11 @@ class GovernanceLockTimeBasedIntegrationTest
   private def listLockTransfers(implicit env: SpliceTestConsoleEnvironment) =
     sv1Backend.appState.dsoStore.multiDomainAcsStore
       .listContracts(gl.transfer.GovernanceLockTransfer.COMPANION)
+      .futureValue
+
+  private def listUnlockProposals(implicit env: SpliceTestConsoleEnvironment) =
+    sv1Backend.appState.dsoStore.multiDomainAcsStore
+      .listContracts(gl.unlock.UnlockProposal.COMPANION)
       .futureValue
 
   private def listVestingLocks(implicit env: SpliceTestConsoleEnvironment) =
