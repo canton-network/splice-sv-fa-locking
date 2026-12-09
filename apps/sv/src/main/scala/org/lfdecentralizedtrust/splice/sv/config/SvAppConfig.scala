@@ -126,6 +126,7 @@ object SvOnboardingConfig {
       developmentFundPercentage: Option[BigDecimal] = None,
       developmentFundManager: Option[PartyId] = None,
       initialExternalPartyConfigStateTickDuration: Option[NonNegativeFiniteDuration] = None,
+      initialTokenStandardMaxTTL: Option[NonNegativeFiniteDuration] = None,
       optValidatorFaucetCap: Option[BigDecimal] = None,
       // Networks default to FeaturedAppMarkers minting with TrafficBasedAppRewards
       // dry-run alongside. Tests default to TrafficBasedAppRewards minting (no
