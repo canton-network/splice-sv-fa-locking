@@ -151,6 +151,9 @@ template ExternalPartyAmuletRules
         topUpArgs : SvRewardCouponTopUpArgs
           -- ^ SV rewards used to top up the lock.
         requestedAt : Time
+        requireExistingLock : Bool
+          -- ^ Only top up an existing lock with this specification; do not create a new lock.
+          -- Set by callers that act for the owner, so that they cannot choose the lock's controllers or SV name.
         expectedDso : Optional Party
         extraArgs : ExtraArgs
       controller owner
@@ -159,7 +162,7 @@ template ExternalPartyAmuletRules
         (context, state) <- unfeaturedPaymentContextAndConfigFromChoiceContext dso extraArgs.context
         (_, lockCid, changeHolding) <- governanceLock_lockForGovernance_impl
           dso
-          (TUF_SvRewardCouponFunds topUpArgs)
+          (TUF_SvRewardCouponFunds topUpArgs requireExistingLock)
           specification
           owner
           requestedAt

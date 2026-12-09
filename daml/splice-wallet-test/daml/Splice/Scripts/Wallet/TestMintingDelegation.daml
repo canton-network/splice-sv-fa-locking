@@ -22,7 +22,8 @@ import Splice.ValidatorLicense
 import Splice.Scripts.Util
 
 import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules)
-import Splice.GovernanceLock (GovernanceLockKind(..), requireFullLock)
+import Splice.GovernanceLock (FullLockSpecification(..), GovernanceLockKind(..), requireFullLock)
+import Splice.GovernanceLock.Controllers (makeControllersSpecification, makeGovernanceLockControllers)
 import Splice.Scripts.TestGovernanceLocks (expectSuccess, fullLockSpecification, tsv1Operations, testEnvRegistries, submitWithTransferContext, assertFromSome, checkHolding', expectFailureContaining)
 import Splice.Scripts.TestGovernanceLockSvRewards (SvRewardRounds(..), MintSvRewardsRequest(..), createSvRewardCoupons, prepareSvRewardRounds, mintSvRewardsRequest, expectedSvRewardSplit, checkSingleSvLock, getExternalPartyAmuletRulesWithDisclosure, svRewardTopUpArgs)
 import Splice.Scripts.TokenStandard.TestAmuletTokenStandardTestEnv
@@ -694,6 +695,38 @@ testMintingDelegation_TopUpGovernanceLock_onlyDelegate = do
   _ <- expectSuccess $ submitTopUpGovernanceLock env rounds delegate delegationCid request
   pure ()
 
+-- | The delegate can only top up a lock that the beneficiary created with the same specification,
+-- so the delegate cannot choose the controllers or the SV name of the lock.
+testMintingDelegation_TopUpGovernanceLock_requiresExistingLock : Script ()
+testMintingDelegation_TopUpGovernanceLock_requiresExistingLock = do
+  env@(TestEnv {..}) <- setupTest
+  let beneficiary = alice
+      delegate = charlie
+      dso = instrId.admin
+      svKind = GLK_SuperValidatorRightsOwner "TestSV"
+
+  AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
+  _ <- expectSuccess $
+    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
+
+  now <- getTime
+  delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` days 30)
+  [coupon] <- createSvRewardCoupons dso provider1 beneficiary [1000]
+  rounds <- prepareSvRewardRounds dso
+  request <- mintSvRewardsRequest env beneficiary svKind [coupon] 1.0
+
+  -- No lock exists for another SV name.
+  expectFailureContaining "The owner has an existing lock with the given specification"
+    =<< submitTopUpGovernanceLockWithSpec env rounds delegate delegationCid request FullLockSpecification with
+      kind = GLK_SuperValidatorRightsOwner "OtherSV"
+      controllers = None
+
+  -- No lock exists with the delegate as unlock controller.
+  expectFailureContaining "The owner has an existing lock with the given specification"
+    =<< submitTopUpGovernanceLockWithSpec env rounds delegate delegationCid request FullLockSpecification with
+      kind = svKind
+      controllers = makeGovernanceLockControllers (Some $ makeControllersSpecification [[delegate]]) None None
+
 -- | Creates an accepted minting delegation from `beneficiary` to `delegate`.
 createMintingDelegation : Party -> Party -> Party -> Time -> Script (ContractId MintingDelegation)
 createMintingDelegation dso beneficiary delegate expiresAt = do
@@ -717,9 +750,21 @@ submitTopUpGovernanceLock
   -> MintSvRewardsRequest
   -> Script (Either SubmitError MintingDelegation_TopUpGovernanceLockResult)
 submitTopUpGovernanceLock env rounds submitter delegationCid request = do
+  specification <- requireFullLock $ fullLockSpecification request.kind
+  submitTopUpGovernanceLockWithSpec env rounds submitter delegationCid request specification
+
+-- | Like `submitTopUpGovernanceLock`, but with an explicit lock specification.
+submitTopUpGovernanceLockWithSpec
+  :  TestEnv
+  -> SvRewardRounds
+  -> Party
+  -> ContractId MintingDelegation
+  -> MintSvRewardsRequest
+  -> FullLockSpecification
+  -> Script (Either SubmitError MintingDelegation_TopUpGovernanceLockResult)
+submitTopUpGovernanceLockWithSpec env rounds submitter delegationCid request specification = do
   let registry = env.registriesEnv.amuletV2
   (rulesCid : ContractId ExternalPartyAmuletRules, rulesD) <- getExternalPartyAmuletRulesWithDisclosure registry
-  specification <- requireFullLock $ fullLockSpecification request.kind
   submitWithTransferContext registry
     (actAs submitter <> readAs request.owner <> discloseMany' (rulesD <> rounds.disclosures <> request.extraDisclosures))
     \context -> exerciseCmd delegationCid MintingDelegation_TopUpGovernanceLock with

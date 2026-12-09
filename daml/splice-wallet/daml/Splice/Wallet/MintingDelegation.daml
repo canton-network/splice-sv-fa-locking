@@ -135,7 +135,8 @@ template MintingDelegation
           -- ^ Time of the request to top up the lock.
         externalPartyAmuletRulesCid : ContractId ExternalPartyAmuletRules
         specification : FullLockSpecification
-          -- ^ Specification of the SV lock to mint into.
+          -- ^ Specification of the SV lock to mint into. A lock with this specification must already exist,
+          -- so that the beneficiary, not the delegate, chooses the lock's controllers, vesting and SV name.
         extraArgs : ExtraArgs
       controller delegate
       do
@@ -146,6 +147,7 @@ template MintingDelegation
           specification
           topUpArgs
           requestedAt
+          requireExistingLock = True
           expectedDso = Some dso
           extraArgs
 

@@ -535,6 +535,8 @@ data TopUpFunds
       -- ^ The input holdings used to fund the lock.
   | TUF_SvRewardCouponFunds with
     topUpArgs: SvRewardCouponTopUpArgs
+    requireExistingLock : Bool
+      -- ^ Only top up an existing lock with the same key; do not create a new lock.
   deriving (Show)
 
 fetchAndMergeGovernanceLocksWithTopUp
@@ -582,7 +584,9 @@ fetchAndMergeGovernanceLocksWithTopUp newFunds key context state reason =
               -- With no existing locks, an amount of 0 fails the minimum lock check.
               require' ("amount", amount) isGreaterOrEqualR ("zero", 0.0)
               pure (holdings, amount)
-            TUF_SvRewardCouponFunds args -> do
+            TUF_SvRewardCouponFunds args requireExistingLock -> do
+              when requireExistingLock $
+                require "The owner has an existing lock with the given specification" (not $ null locks)
               case key.specification of
                 GLS_FullLock FullLockSpecification{kind = GLK_SuperValidatorRightsOwner _} -> pure ()
                 specification -> assertFail $ "SV reward coupons can only fund SV locks, got: " <> show specification

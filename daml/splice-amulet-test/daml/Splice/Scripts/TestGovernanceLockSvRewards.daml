@@ -278,6 +278,7 @@ submitMintSvRewardsIntoLock env rounds MintSvRewardsRequest{..} = do
       specification
       topUpArgs = svRewardTopUpArgs rounds coupons percentage
       requestedAt
+      requireExistingLock = False
       expectedDso
       extraArgs = ExtraArgs with context; meta = emptyMetadata
 
