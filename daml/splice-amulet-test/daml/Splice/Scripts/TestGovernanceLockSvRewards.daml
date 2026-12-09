@@ -37,7 +37,7 @@ testMintSvRewardsIntoExistingLock = do
   AmuletRegistryV2.tapFaucet registry alice 30000.0
   initialLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification svKind)
 
-  [coupon1, coupon2, coupon3, coupon4] <- createSvRewardCoupons dso provider1 alice [weight, weight, weight, weight]
+  [coupon1, coupon2, coupon3] <- createSvRewardCoupons dso provider1 alice [weight, weight, weight]
   rounds <- prepareSvRewardRounds dso
 
   -- 100%: everything is locked, so there is no change.
@@ -59,14 +59,6 @@ testMintSvRewardsIntoExistingLock = do
   checkSingleSvLock alice result2.lockCid amount2
   changeCid2 <- assertFromSome "Expected change for a 40% top-up" result2.changeHolding
   checkHolding' alice changeCid2 change2
-
-  -- 0%: the lock amount is unchanged, and all minted rewards are returned as change.
-  let (_, change3) = expectedSvRewardSplit rounds.issuingRound [weight] 0.0
-  request <- mintSvRewardsRequest env alice svKind [coupon4] 0.0
-  result3 <- expectSuccess $ submitMintSvRewardsIntoLock env rounds request
-  checkSingleSvLock alice result3.lockCid amount2
-  changeCid3 <- assertFromSome "Expected change for a 0% top-up" result3.changeHolding
-  checkHolding' alice changeCid3 change3
 
   -- All coupons were consumed.
   remainingCoupons <- queryFilter @SvRewardCoupon alice (\c -> c.beneficiary == alice)
@@ -170,15 +162,34 @@ testMintSvRewardsFailures = do
   expectFailureContaining "svName must be at most 255 characters long, but has length 256"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with kind = GLK_SuperValidatorRightsOwner (Text.implode (replicate 256 "s")))
 
-  -- The percentage must be between 0.0 and 1.0.
+  -- The percentage must be greater than 0.0 and at most 1.0, so that the existing lock cannot be cycled without new funds.
   expectFailureContaining "'svRewardCouponPercentage' is greater than 'one'"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with percentage = 1.5)
-  expectFailureContaining "'svRewardCouponPercentage' is less than 'zero'"
-    =<< submitMintSvRewardsIntoLock env rounds (validRequest with percentage = -0.1)
+  expectFailureContaining "'svRewardCouponPercentage' is not greater than 'zero'"
+    =<< submitMintSvRewardsIntoLock env rounds (validRequest with percentage = 0.0)
 
   -- At least one coupon must be given.
   expectFailureContaining "At least one SV reward coupon is given"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with coupons = [])
+
+  -- Coupons that mint nothing cannot cycle the existing lock either.
+  let zeroIssuanceRound = rounds.issuingRound with
+        round = Round 100
+        issuancePerSvRewardCoupon = 0.0
+  zeroIssuanceRoundCid <- submit (actAs dso) $ createCmd zeroIssuanceRound
+  zeroIssuanceRoundD <- queryDisclosure' dso zeroIssuanceRoundCid
+  let zeroIssuanceRounds = rounds with
+        issuingRoundCid = zeroIssuanceRoundCid
+        issuingRound = zeroIssuanceRound
+        disclosures = rounds.disclosures <> zeroIssuanceRoundD
+  zeroIssuanceCoupon <- submit (actAs dso) $ createCmd SvRewardCoupon with
+    dso
+    sv = provider1
+    beneficiary = alice
+    weight
+    round = zeroIssuanceRound.round
+  expectFailureContaining "'amount minted from SV reward coupons' is not greater than 'zero'"
+    =<< submitMintSvRewardsIntoLock env zeroIssuanceRounds (validRequest with coupons = [zeroIssuanceCoupon])
 
   -- Coupons of another beneficiary cannot be minted, even when disclosed to the owner.
   bobCouponD <- queryDisclosure' bob bobCoupon
