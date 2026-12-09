@@ -3,6 +3,7 @@
 
 module Splice.Scripts.Wallet.TestMintingDelegation where
 
+import DA.Assert ((===))
 import DA.Time
 import Daml.Script
 
@@ -17,7 +18,7 @@ import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyA
 import Splice.GovernanceLock (FullLockSpecification(..), GovernanceLockKind(..), requireFullLock)
 import Splice.GovernanceLock.Controllers (makeControllersSpecification, makeGovernanceLockControllers)
 import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
-import Splice.Testing.Utils (discloseMany', emptyExtraArgs, expectErrorId, expectMessageContains, submitMustFail'')
+import Splice.Testing.Utils (discloseMany', emptyExtraArgs, expectErrorId, expectMessageContains, queryDisclosure', submitMustFail'')
 import Splice.Round
 import Splice.Util
 import Splice.Wallet.MintingDelegation
@@ -635,7 +636,8 @@ testMintingDelegation_TopUpGovernanceLock_failures = do
   -- Only the delegate can exercise the choice, not even the beneficiary.
   result <- submitTopUpGovernanceLock env rounds request.owner delegationCid request
   case result of
-    Left _ -> pure ()
+    Left AuthorizationError{} -> pure ()
+    Left err -> fail $ "Expected an authorization error, got: " <> show err
     Right _ -> fail "Expected the beneficiary to be unable to exercise MintingDelegation_TopUpGovernanceLock"
 
   -- The delegate can only top up a lock that the beneficiary created with the same specification,
@@ -669,12 +671,21 @@ testWalletAppInstall_MintSvRewardsIntoLock = do
     endUserName = "alice"
     endUserParty = endUser
   [(amuletRulesCid, _)] <- query @AmuletRules dso
+  amuletRulesD <- queryDisclosure' dso amuletRulesCid
   (rulesCid, rulesD) <- getExternalPartyAmuletRulesWithDisclosure registry
-  let executeBatch specification =
+  (inputAmuletCid, _) <- assertFromSome "Expected a liquid amulet of the end user" . head
+    =<< queryFilter @Amulet endUser (\a -> a.owner == endUser)
+  let mintOperation specification choiceContext = CO_MintSvRewardsIntoLock with
+        externalPartyAmuletRulesCid = rulesCid
+        specification
+        topUpArgs = svRewardTopUpArgs rounds request.coupons request.percentage
+        requestedAt = request.requestedAt
+        extraArgs = ExtraArgs with context = choiceContext; meta = emptyMetadata
+      executeBatch specification otherOperations =
         submitWithTransferContext registry
-          (actAs validator <> readAs endUser <> discloseMany' (rulesD <> rounds.disclosures))
+          (actAs validator <> readAs endUser <> discloseMany' (amuletRulesD <> rulesD <> rounds.disclosures))
           \choiceContext -> exerciseCmd install WalletAppInstall_ExecuteBatch with
-            -- Not used by the operation
+            -- Used by `CO_MergeTransferInputs`, not by `CO_MintSvRewardsIntoLock`
             context = PaymentTransferContext with
               amuletRules = amuletRulesCid
               context = TransferContext with
@@ -682,21 +693,26 @@ testWalletAppInstall_MintSvRewardsIntoLock = do
                 issuingMiningRounds = Map.empty
                 validatorRights = Map.empty
                 featuredAppRight = None
-            inputs = []
-            operations = [CO_MintSvRewardsIntoLock with
-              externalPartyAmuletRulesCid = rulesCid
-              specification
-              topUpArgs = svRewardTopUpArgs rounds request.coupons request.percentage
-              requestedAt = request.requestedAt
-              extraArgs = ExtraArgs with context = choiceContext; meta = emptyMetadata]
+            inputs = [InputAmulet inputAmuletCid]
+            operations = mintOperation specification choiceContext :: otherOperations
 
   -- The validator cannot create a new lock for the end user.
   expectFailureContaining "The owner has an existing lock with the given specification"
-    =<< executeBatch FullLockSpecification with kind = GLK_SuperValidatorRightsOwner "OtherSV"; controllers = None
+    =<< executeBatch FullLockSpecification{kind = GLK_SuperValidatorRightsOwner "OtherSV"; controllers = None} []
 
+  -- The top-up does not use the batch inputs, so a later operation gets them together with the change.
   specification <- requireFullLock $ fullLockSpecification svLockKind
-  WalletAppInstall_ExecuteBatchResult{outcomes = [COO_MintSvRewardsIntoLock result]} <- expectSuccess $ executeBatch specification
-  checkSvLockTopUp endUser rounds result
+  WalletAppInstall_ExecuteBatchResult{outcomes = [COO_MintSvRewardsIntoLock result, COO_MergeTransferInputs mergedAmulet]} <-
+    expectSuccess $ executeBatch specification [CO_MergeTransferInputs]
+  let (locked, _) = expectedSvRewardSplit rounds.issuingRound [svCouponWeight] 0.7
+  checkSingleSvLock endUser result.lockCid (svLockAmount + locked)
+  _ <- assertFromSome "Expected a merged amulet" mergedAmulet
+  -- The merge consumed both the batch input and the change of the top-up.
+  changeCid <- assertFromSome "Expected change for a 70% top-up" result.changeHolding
+  archivedInput <- queryContractId endUser inputAmuletCid
+  archivedInput === None
+  archivedChange <- queryContractId endUser changeCid
+  archivedChange === None
 
 svLockKind : GovernanceLockKind
 svLockKind = GLK_SuperValidatorRightsOwner "TestSV"

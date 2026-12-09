@@ -20,6 +20,7 @@ import Splice.Types (Round(..))
 import Splice.Scripts.TestGovernanceLocks
 import Splice.Scripts.TokenStandard.TestAmuletTokenStandardTestEnv
 import Splice.Testing.Registries.AmuletRegistryV2 qualified as AmuletRegistryV2
+import Splice.Testing.TokenStandard.WalletClientV2 qualified as WalletClientV2
 import Splice.Testing.Utils
 import Splice.TokenStandard.Utils (toAnyContractId)
 import Splice.Util (require)
@@ -96,7 +97,7 @@ testMintSvRewardsIntoNewLock = do
   Some lock <- queryContractId alice result.lockCid
   lock.originalLockCid === None
 
--- | Only locks with the same key (owner, SV name, full lock) are merged; other locks are left untouched.
+-- | All locks with the same key (owner, SV name, full lock) are merged; other locks are left untouched.
 testMintSvRewardsOnlyMergesSameKey : Script ()
 testMintSvRewardsOnlyMergesSameKey = do
   env@TestEnv{..} <- setupTest
@@ -112,6 +113,9 @@ testMintSvRewardsOnlyMergesSameKey = do
   otherSvLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 20000.0 (fullLockSpecification otherSvKind)
   faLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) alice 10000.0 (fullLockSpecification (GLK_FeaturedApp with provider = bob))
   bobLockCid <- expectSuccess $ tsv1Operations.governanceLock (testEnvRegistries env) bob 20000.0 (fullLockSpecification svKind)
+  -- A second lock with the same key, which the top-up merges into the larger target lock.
+  WalletClientV2.createBatchingUtility charlie
+  transferredLockCid <- transferredGovernanceLock tsv1Operations env charlie alice 10000.0 (fullLockSpecification svKind)
   Some otherSvLock <- queryContractId alice otherSvLockCid
   Some faLock <- queryContractId alice faLockCid
   Some bobLock <- queryContractId bob bobLockCid
@@ -121,14 +125,17 @@ testMintSvRewardsOnlyMergesSameKey = do
 
   let (locked, _) = expectedSvRewardSplit rounds.issuingRound [weight] 0.5
   request <- mintSvRewardsRequest env alice svKind [coupon] 0.5
-  result <- expectSuccess $ submitMintSvRewardsIntoLock env rounds request
+  -- As for a delegate or the validator, the top-up needs an existing lock.
+  result <- expectSuccess $ submitMintSvRewardsIntoLock env rounds (request with requireExistingLock = True)
 
   Some newLock <- queryContractId alice result.lockCid
-  newLock.amount === 20000.0 + locked
+  newLock.amount === 20000.0 + 10000.0 + locked
   newLock.specification === fullLockSpecification svKind
   newLock.originalLockCid === Some (toAnyContractId targetLockCid)
   archivedTarget <- queryContractId alice targetLockCid
   archivedTarget === None
+  archivedTransferred <- queryContractId alice transferredLockCid
+  archivedTransferred === None
 
   checkLockUntouched alice otherSvLockCid otherSvLock
   checkLockUntouched alice faLockCid faLock
@@ -196,18 +203,13 @@ testMintSvRewardsFailures = do
   expectFailureContaining "Contract group identifier mismatch"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with coupons = [bobCoupon]; extraDisclosures = bobCouponD)
 
-  -- The expected DSO party must be set and match.
+  -- The choice checks the expected DSO party and the request time.
+  -- The shared helpers have their own tests, so one case each shows that the choice uses them.
   expectFailureContaining "Expected DSO party not set by caller"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with expectedDso = None)
-  expectFailureContaining "does not match actual DSO party"
-    =<< submitMintSvRewardsIntoLock env rounds (validRequest with expectedDso = Some alice)
-
-  -- The request time must be within the past 24 hours.
   now <- getTime
   expectFailureContaining "Ledger time is at or past deadline 'requestedAt + 1 day'"
     =<< submitMintSvRewardsIntoLock env rounds (validRequest with requestedAt = now `addRelTime` days (-2))
-  expectFailureContaining "Ledger time is strictly before deadline 'requestedAt'"
-    =<< submitMintSvRewardsIntoLock env rounds (validRequest with requestedAt = now `addRelTime` hours 1)
 
   -- None of the failed attempts consumed the coupon, so a valid request still succeeds.
   _ <- expectSuccess $ submitMintSvRewardsIntoLock env rounds validRequest
@@ -232,6 +234,7 @@ data MintSvRewardsRequest = MintSvRewardsRequest with
     percentage : Decimal
     requestedAt : Time
     expectedDso : Optional Party
+    requireExistingLock : Bool
     extraDisclosures : Disclosures'
 
 createSvRewardCoupons : Party -> Party -> Party -> [Int] -> Script [ContractId SvRewardCoupon]
@@ -272,6 +275,7 @@ mintSvRewardsRequest env owner kind coupons percentage = do
     percentage
     requestedAt
     expectedDso = Some env.instrId.admin
+    requireExistingLock = False
     extraDisclosures = mempty
 
 -- | The arguments to mint `coupons` with the given mining rounds, locking `percentage` of the minted rewards.
@@ -298,7 +302,7 @@ submitMintSvRewardsIntoLock env rounds MintSvRewardsRequest{..} = do
       specification
       topUpArgs = svRewardTopUpArgs rounds coupons percentage
       requestedAt
-      requireExistingLock = False
+      requireExistingLock
       expectedDso
       extraArgs = ExtraArgs with context; meta = emptyMetadata
 
