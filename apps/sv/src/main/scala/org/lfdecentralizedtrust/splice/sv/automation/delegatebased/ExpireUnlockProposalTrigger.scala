@@ -50,6 +50,7 @@ class ExpireUnlockProposalTrigger(
     completeUnlessAmuletVersionIgnored(
       task.work.vettedVersion.toString,
       task.work.stakeholders,
+      unprocessed = task.work.expiredContracts.length,
       ignoreUnresponsiveParties = true,
     )(completeExpiryTaskAsDsoDelegate(task, controller))
 
