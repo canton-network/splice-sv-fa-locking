@@ -1168,12 +1168,13 @@ getSvRewardInputAmuletAndChange SvRewardCouponTopUpArgs{..} forOwner transferEve
         issueValidatorRewards = False
 
   result <- executeTransfer transferEventsV2EventLog rewardsConfig transferContext dso [] transfer
-  let (Some changeFromSvCouponRewards) : Optional (ContractId Amulet) = result.senderChangeAmulet
-
-  amulet <- fetchChecked forOwner changeFromSvCouponRewards
-  let svRewardMintAllowance = amulet.amount.initialAmount * svRewardCouponPercentage
-
-  pure ([toInterfaceContractId changeFromSvCouponRewards], svRewardMintAllowance)
+  case result.senderChangeAmulet of
+    -- The coupons minted nothing (e.g. no SV issuance in the round), so there is nothing to lock
+    None -> pure ([], 0.0)
+    Some changeFromSvCouponRewards -> do
+      amulet <- fetchChecked forOwner changeFromSvCouponRewards
+      let svRewardMintAllowance = amulet.amount.initialAmount * svRewardCouponPercentage
+      pure ([toInterfaceContractId changeFromSvCouponRewards], svRewardMintAllowance)
 
 -- Instances
 ------------
