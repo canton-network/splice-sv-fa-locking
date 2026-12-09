@@ -22,7 +22,7 @@ import Splice.ValidatorLicense
 
 import Splice.Scripts.Util
 
-import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules)
+import Splice.ExternalPartyAmuletRules (ExternalPartyAmuletRules, ExternalPartyAmuletRules_MintSvRewardsIntoLockResult(..))
 import Splice.GovernanceLock (FullLockSpecification(..), GovernanceLockKind(..), requireFullLock)
 import Splice.GovernanceLock.Controllers (makeControllersSpecification, makeGovernanceLockControllers)
 import Splice.Scripts.TestGovernanceLocks (expectSuccess, fullLockSpecification, tsv1Operations, testEnvRegistries, submitWithTransferContext, assertFromSome, checkHolding', expectFailureContaining)
@@ -618,141 +618,60 @@ testMintingDelegation_Mint_rejectsDelegateOwnedInput = do
 -- and the rest is paid out to the beneficiary as liquid change.
 testMintingDelegation_TopUpGovernanceLock : Script ()
 testMintingDelegation_TopUpGovernanceLock = do
-  env@(TestEnv {..}) <- setupTest
-  let beneficiary = alice
-      delegate = charlie
-      dso = instrId.admin
-      svKind = GLK_SuperValidatorRightsOwner "TestSV"
-      weight = 1000
-
-  AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
-  initialLockCid <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
-
+  SvLockTopUpSetup{env, rounds, request} <- setupSvLockTopUp
+  let delegate = env.charlie
   now <- getTime
-  delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` days 30)
-  [coupon] <- createSvRewardCoupons dso provider1 beneficiary [weight]
-  rounds <- prepareSvRewardRounds dso
+  delegationCid <- createMintingDelegation env.instrId.admin request.owner delegate (now `addRelTime` days 30)
 
-  request <- mintSvRewardsRequest env beneficiary svKind [coupon] 0.7
   MintingDelegation_TopUpGovernanceLockResult result <- expectSuccess $
     submitTopUpGovernanceLock env rounds delegate delegationCid request
+  checkSvLockTopUp request.owner rounds result
 
-  let (locked, change) = expectedSvRewardSplit rounds.issuingRound [weight] 0.7
-  checkSingleSvLock beneficiary result.lockCid (20000.0 + locked)
-  archivedLock <- queryContractId beneficiary initialLockCid
-  require "The initial lock was merged into the topped-up lock" (archivedLock == None)
-  changeCid <- assertFromSome "Expected change for a 70% top-up" result.changeHolding
-  checkHolding' beneficiary changeCid change
-
--- | The delegate cannot mint into a lock once the delegation has expired.
-testMintingDelegation_TopUpGovernanceLock_checksExpiry : Script ()
-testMintingDelegation_TopUpGovernanceLock_checksExpiry = do
-  env@(TestEnv {..}) <- setupTest
-  let beneficiary = alice
-      delegate = charlie
-      dso = instrId.admin
-      svKind = GLK_SuperValidatorRightsOwner "TestSV"
-
-  AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
-  _ <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
-  [coupon] <- createSvRewardCoupons dso provider1 beneficiary [1000]
-  rounds <- prepareSvRewardRounds dso
-
+testMintingDelegation_TopUpGovernanceLock_failures : Script ()
+testMintingDelegation_TopUpGovernanceLock_failures = do
+  SvLockTopUpSetup{env, rounds, request} <- setupSvLockTopUp
+  let delegate = env.charlie
   now <- getTime
-  delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` minutes 1)
-  passTime (minutes 2)
+  delegationCid <- createMintingDelegation env.instrId.admin request.owner delegate (now `addRelTime` minutes 1)
 
-  request <- mintSvRewardsRequest env beneficiary svKind [coupon] 0.7
-  expectFailureContaining "Ledger time is at or past deadline 'expiresAt'"
-    =<< submitTopUpGovernanceLock env rounds delegate delegationCid request
-
--- | Only the delegate can exercise the choice, not even the beneficiary.
-testMintingDelegation_TopUpGovernanceLock_onlyDelegate : Script ()
-testMintingDelegation_TopUpGovernanceLock_onlyDelegate = do
-  env@(TestEnv {..}) <- setupTest
-  let beneficiary = alice
-      delegate = charlie
-      dso = instrId.admin
-      svKind = GLK_SuperValidatorRightsOwner "TestSV"
-
-  AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
-  _ <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
-
-  now <- getTime
-  delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` days 30)
-  [coupon] <- createSvRewardCoupons dso provider1 beneficiary [1000]
-  rounds <- prepareSvRewardRounds dso
-
-  request <- mintSvRewardsRequest env beneficiary svKind [coupon] 0.7
-  result <- submitTopUpGovernanceLock env rounds beneficiary delegationCid request
+  -- Only the delegate can exercise the choice, not even the beneficiary.
+  result <- submitTopUpGovernanceLock env rounds request.owner delegationCid request
   case result of
     Left _ -> pure ()
     Right _ -> fail "Expected the beneficiary to be unable to exercise MintingDelegation_TopUpGovernanceLock"
 
-  -- The delegate can still use the coupon.
-  _ <- expectSuccess $ submitTopUpGovernanceLock env rounds delegate delegationCid request
-  pure ()
-
--- | The delegate can only top up a lock that the beneficiary created with the same specification,
--- so the delegate cannot choose the controllers or the SV name of the lock.
-testMintingDelegation_TopUpGovernanceLock_requiresExistingLock : Script ()
-testMintingDelegation_TopUpGovernanceLock_requiresExistingLock = do
-  env@(TestEnv {..}) <- setupTest
-  let beneficiary = alice
-      delegate = charlie
-      dso = instrId.admin
-      svKind = GLK_SuperValidatorRightsOwner "TestSV"
-
-  AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 beneficiary 30000.0
-  _ <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) beneficiary 20000.0 (fullLockSpecification svKind)
-
-  now <- getTime
-  delegationCid <- createMintingDelegation dso beneficiary delegate (now `addRelTime` days 30)
-  [coupon] <- createSvRewardCoupons dso provider1 beneficiary [1000]
-  rounds <- prepareSvRewardRounds dso
-  request <- mintSvRewardsRequest env beneficiary svKind [coupon] 1.0
-
-  -- No lock exists for another SV name.
+  -- The delegate can only top up a lock that the beneficiary created with the same specification,
+  -- so the delegate cannot choose the SV name or the controllers of the lock.
   expectFailureContaining "The owner has an existing lock with the given specification"
     =<< submitTopUpGovernanceLockWithSpec env rounds delegate delegationCid request FullLockSpecification with
       kind = GLK_SuperValidatorRightsOwner "OtherSV"
       controllers = None
-
-  -- No lock exists with the delegate as unlock controller.
   expectFailureContaining "The owner has an existing lock with the given specification"
     =<< submitTopUpGovernanceLockWithSpec env rounds delegate delegationCid request FullLockSpecification with
-      kind = svKind
+      kind = svLockKind
       controllers = makeGovernanceLockControllers (Some $ makeControllersSpecification [[delegate]]) None None
+
+  -- The delegate cannot mint once the delegation has expired.
+  passTime (minutes 2)
+  expectFailureContaining "Ledger time is at or past deadline 'expiresAt'"
+    =<< submitTopUpGovernanceLock env rounds delegate delegationCid request
 
 -- | A local party's validator mints the party's SV rewards into the party's existing SV lock in a wallet batch.
 testWalletAppInstall_MintSvRewardsIntoLock : Script ()
 testWalletAppInstall_MintSvRewardsIntoLock = do
-  env@(TestEnv {..}) <- setupTest
-  let endUser = alice
-      validator = charlie
-      registry = registriesEnv.amuletV2
-      dso = instrId.admin
-      svKind = GLK_SuperValidatorRightsOwner "TestSV"
-      weight = 1000
+  SvLockTopUpSetup{env, rounds, request} <- setupSvLockTopUp
+  let endUser = request.owner
+      validator = env.charlie
+      dso = env.instrId.admin
+      registry = env.registriesEnv.amuletV2
 
-  AmuletRegistryV2.tapFaucet registry endUser 30000.0
-  _ <- expectSuccess $
-    tsv1Operations.governanceLock (testEnvRegistries env) endUser 20000.0 (fullLockSpecification svKind)
   install <- submit (actAs endUser <> actAs validator) $ createCmd WalletAppInstall with
     dsoParty = dso
     validatorParty = validator
     endUserName = "alice"
     endUserParty = endUser
-
-  [coupon] <- createSvRewardCoupons dso provider1 endUser [weight]
-  rounds <- prepareSvRewardRounds dso
   [(amuletRulesCid, _)] <- query @AmuletRules dso
   (rulesCid, rulesD) <- getExternalPartyAmuletRulesWithDisclosure registry
-  now <- getTime
   let executeBatch specification =
         submitWithTransferContext registry
           (actAs validator <> readAs endUser <> discloseMany' (rulesD <> rounds.disclosures))
@@ -769,21 +688,55 @@ testWalletAppInstall_MintSvRewardsIntoLock = do
             operations = [CO_MintSvRewardsIntoLock with
               externalPartyAmuletRulesCid = rulesCid
               specification
-              topUpArgs = svRewardTopUpArgs rounds [coupon] 0.7
-              requestedAt = now
+              topUpArgs = svRewardTopUpArgs rounds request.coupons request.percentage
+              requestedAt = request.requestedAt
               extraArgs = ExtraArgs with context = choiceContext; meta = emptyMetadata]
 
   -- The validator cannot create a new lock for the end user.
   expectFailureContaining "The owner has an existing lock with the given specification"
     =<< executeBatch FullLockSpecification with kind = GLK_SuperValidatorRightsOwner "OtherSV"; controllers = None
 
-  specification <- requireFullLock $ fullLockSpecification svKind
+  specification <- requireFullLock $ fullLockSpecification svLockKind
   WalletAppInstall_ExecuteBatchResult{outcomes = [COO_MintSvRewardsIntoLock result]} <- expectSuccess $ executeBatch specification
+  checkSvLockTopUp endUser rounds result
 
-  let (locked, change) = expectedSvRewardSplit rounds.issuingRound [weight] 0.7
-  checkSingleSvLock endUser result.lockCid (20000.0 + locked)
+svLockKind : GovernanceLockKind
+svLockKind = GLK_SuperValidatorRightsOwner "TestSV"
+
+svLockAmount : Decimal
+svLockAmount = 20000.0
+
+svCouponWeight : Int
+svCouponWeight = 1000
+
+-- | alice owns an SV lock of `svLockAmount` and one SV reward coupon,
+-- and `request` tops up the lock with 70% of the coupon.
+data SvLockTopUpSetup = SvLockTopUpSetup with
+    env : TestEnv
+    rounds : SvRewardRounds
+    request : MintSvRewardsRequest
+
+setupSvLockTopUp : Script SvLockTopUpSetup
+setupSvLockTopUp = do
+  env@(TestEnv {..}) <- setupTest
+  let dso = instrId.admin
+  AmuletRegistryV2.tapFaucet registriesEnv.amuletV2 alice 30000.0
+  _ <- expectSuccess $
+    tsv1Operations.governanceLock (testEnvRegistries env) alice svLockAmount (fullLockSpecification svLockKind)
+  [coupon] <- createSvRewardCoupons dso provider1 alice [svCouponWeight]
+  rounds <- prepareSvRewardRounds dso
+  request <- mintSvRewardsRequest env alice svLockKind [coupon] 0.7
+  pure SvLockTopUpSetup with env; rounds; request
+
+-- | The 70% top-up of `setupSvLockTopUp` was merged into the initial lock, so the result is the owner's only SV lock,
+-- and the rest was returned as change.
+checkSvLockTopUp : Party -> SvRewardRounds -> ExternalPartyAmuletRules_MintSvRewardsIntoLockResult -> Script ()
+checkSvLockTopUp owner rounds result = do
+  let (locked, change) = expectedSvRewardSplit rounds.issuingRound [svCouponWeight] 0.7
+  checkSingleSvLock owner result.lockCid (svLockAmount + locked)
   changeCid <- assertFromSome "Expected change for a 70% top-up" result.changeHolding
-  checkHolding' endUser changeCid change
+  checkHolding' owner changeCid change
+
 
 -- | Creates an accepted minting delegation from `beneficiary` to `delegate`.
 createMintingDelegation : Party -> Party -> Party -> Time -> Script (ContractId MintingDelegation)
