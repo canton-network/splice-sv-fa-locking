@@ -399,7 +399,7 @@ class ScanApp(
         config.isFirstSv,
         // TODO(#249): pinned off until the extra-activity ingestion pipeline
         // is live. A later change passes `() => clock.now >= switchoverTime`.
-        extraReady = () => false,
+        extraReady = () => Future.successful(false),
         loggerFactory,
       )
       appActivityRecordStore = new DbAppActivityRecordStore(
