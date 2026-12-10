@@ -65,7 +65,7 @@ class FeaturedAppPermanentUnderlockTrigger(
     for {
       dsoRules <- store.getDsoRules()
       enforcementEnabled = FeaturedAppUnderlockConfig
-        .fromDsoRulesConfig(dsoRules.payload.config)
+        .fromDsoRulesConfig(dsoRules.payload.config, context.clock.now)
         .enforcementEnabled
       outcome <-
         if (!enforcementEnabled) {

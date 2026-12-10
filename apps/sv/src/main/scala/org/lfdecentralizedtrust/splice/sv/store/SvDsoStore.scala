@@ -2171,7 +2171,10 @@ object FeaturedAppUnderlockConfig {
   val defaultAssetMovingLockThreshold: BigDecimal = BigDecimal(5_000_000)
   val defaultAssetLockThreshold: BigDecimal = BigDecimal(25_000_000)
 
-  def fromDsoRulesConfig(config: splice.dsorules.DsoRulesConfig): FeaturedAppUnderlockConfig = {
+  def fromDsoRulesConfig(
+      config: splice.dsorules.DsoRulesConfig,
+      now: CantonTimestamp,
+  ): FeaturedAppUnderlockConfig = {
     val lockConfig = config.governanceLockManagementConfig.toScala
     def threshold(
         get: splice.dso.governancelockmanagement.GovernanceLockManagementConfig => java.util.Optional[
@@ -2181,9 +2184,11 @@ object FeaturedAppUnderlockConfig {
     ): BigDecimal =
       lockConfig.flatMap(get(_).toScala).fold(default)(BigDecimal(_))
     FeaturedAppUnderlockConfig(
-      enforcementEnabled = lockConfig
-        .flatMap(_.featuredAppUnderlockEnforcementEnabled.toScala)
-        .exists(_.booleanValue),
+      enforcementEnabled = SwitchOverTimes.hasSwitchedOverAsOf(
+        now,
+        config,
+        SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
+      ),
       basicLockThreshold = threshold(_.featuredAppBasicLockThreshold, defaultBasicLockThreshold),
       assetMovingLockThreshold =
         threshold(_.featuredAppAssetMovingLockThreshold, defaultAssetMovingLockThreshold),

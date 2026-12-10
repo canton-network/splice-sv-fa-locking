@@ -37,6 +37,7 @@ import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
   PackageQualifiedName,
+  SwitchOverTimes,
   TemplateJsonDecoder,
 }
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
@@ -279,9 +280,11 @@ class DbScanRewardsReferenceStore private (
       rights <- tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
     } yield {
       val enforcementEnabled = dsoRules.exists(
-        _.config.governanceLockManagementConfig.toScala
-          .flatMap(_.featuredAppUnderlockEnforcementEnabled.toScala)
-          .exists(_.booleanValue)
+        SwitchOverTimes.hasSwitchedOverAsOf(
+          asOf,
+          _,
+          SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
+        )
       )
       if (enforcementEnabled) rights.filterNot(_.contract.payload.underlockPermanentAt.isPresent)
       else rights
