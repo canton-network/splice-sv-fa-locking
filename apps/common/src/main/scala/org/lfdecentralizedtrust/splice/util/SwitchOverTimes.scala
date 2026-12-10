@@ -6,7 +6,7 @@ package org.lfdecentralizedtrust.splice.util
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.time.Clock
 import java.time.Instant
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.{DsoRules, DsoRulesConfig}
 
 object SwitchOverTimes {
 
@@ -24,6 +24,14 @@ object SwitchOverTimes {
     */
   val HideFeaturedAppRightFromProvider = "cip-127/hide-featured-app-right-from-provider"
 
+  /** Featured app providers that do not meet governance locking requirements at or after this time
+    * are considered underlocked and will have their rights revoked.
+    * Must match `enableFeaturedAppUnderlockEnforcementSwitchOverKey` in `DsoRules.daml`.
+    *
+    * TODO(canton-network/splice-sv-fa-locking#297): make this a default
+    */
+  val EnableFeaturedAppUnderlockEnforcement = "cip-127/enable-featured-app-underlock-enforcement"
+
   /** The default switch-over times used when founding a new DSO. */
   val defaultSvOperationsSwitchOverTimes: Map[String, CantonTimestamp] = Map(
     NoFeaturedAppChoiceContext -> CantonTimestamp.MinValue,
@@ -39,9 +47,13 @@ object SwitchOverTimes {
     timeO.fold(false)(time => asOf >= CantonTimestamp.assertFromInstant(time))
   }
 
+  /** Whether the switch-over for `key` configured in `config` happened at or before `asOf`. */
+  def hasSwitchedOverAsOf(asOf: CantonTimestamp, config: DsoRulesConfig, key: String): Boolean =
+    hasSwitchedOverAsOf(asOf, config.svOperationsSwitchOverTimes, key)
+
   /** Whether the switch-over for `key` configured in `dsoRules` happened at or before `asOf`. */
   def hasSwitchedOverAsOf(asOf: CantonTimestamp, dsoRules: DsoRules, key: String): Boolean =
-    hasSwitchedOverAsOf(asOf, dsoRules.config.svOperationsSwitchOverTimes, key)
+    hasSwitchedOverAsOf(asOf, dsoRules.config, key)
 
   private def shouldSwitchOver(clock: Clock, dsoRules: DsoRules, key: String): Boolean =
     hasSwitchedOverAsOf(clock.now, dsoRules, key)

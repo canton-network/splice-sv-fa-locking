@@ -4,6 +4,7 @@
 package org.lfdecentralizedtrust.splice.sv.automation.confirmation
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import com.digitalasset.canton.util.ShowUtil.*
@@ -64,7 +65,11 @@ class FeaturedAppUnderlockStatusUpdateTrigger(
       )
       statusChanges <-
         if (featuredAppUnderlocking.supported)
-          FeaturedAppUnderlockStatusUpdateTrigger.listStatusChanges(store, provider = None)
+          FeaturedAppUnderlockStatusUpdateTrigger.listStatusChanges(
+            store,
+            provider = None,
+            context.clock.now,
+          )
         else Future.successful(Seq.empty)
     } yield statusChanges
 
@@ -107,22 +112,22 @@ class FeaturedAppUnderlockStatusUpdateTrigger(
   override def isStaleTask(task: FeaturedAppUnderlockStatus)(implicit
       tc: TraceContext
   ): Future[Boolean] =
-    FeaturedAppUnderlockStatusUpdateTrigger.isCurrent(store, task).map(!_)
+    FeaturedAppUnderlockStatusUpdateTrigger.isCurrent(store, task, context.clock.now).map(!_)
 }
 
 object FeaturedAppUnderlockStatusUpdateTrigger {
 
   /** List the status changes of all featured app providers, or only of `provider`, under the
-    * current `DsoRules` config.
+    * current `DsoRules` config as of `now`.
     */
-  def listStatusChanges(store: SvDsoStore, provider: Option[PartyId])(implicit
+  def listStatusChanges(store: SvDsoStore, provider: Option[PartyId], now: CantonTimestamp)(implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Seq[FeaturedAppUnderlockStatus]] =
     for {
       dsoRules <- store.getDsoRules()
       statusChanges <- store.listFeaturedAppUnderlockStatusChanges(
-        FeaturedAppUnderlockConfig.fromDsoRulesConfig(dsoRules.payload.config),
+        FeaturedAppUnderlockConfig.fromDsoRulesConfig(dsoRules.payload.config, now),
         provider,
       )
     } yield statusChanges
@@ -130,11 +135,12 @@ object FeaturedAppUnderlockStatusUpdateTrigger {
   /** Whether `status` is still a change to make: the provider's computed status still differs from
     * the one on its right, and no instruction awaits execution.
     */
-  def isCurrent(store: SvDsoStore, status: FeaturedAppUnderlockStatus)(implicit
+  def isCurrent(store: SvDsoStore, status: FeaturedAppUnderlockStatus, now: CantonTimestamp)(
+      implicit
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Boolean] =
-    listStatusChanges(store, Some(status.provider)).map(_.contains(status))
+    listStatusChanges(store, Some(status.provider), now).map(_.contains(status))
 
   def createInstructionAction(status: FeaturedAppUnderlockStatus): ActionRequiringConfirmation =
     new ARC_DsoRules(

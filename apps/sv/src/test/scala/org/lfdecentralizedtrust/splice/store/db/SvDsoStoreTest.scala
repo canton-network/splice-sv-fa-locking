@@ -4781,7 +4781,8 @@ class DbSvDsoStoreTest
 
     "apply the Daml defaults to an unset config" in {
       FeaturedAppUnderlockConfig.fromDsoRulesConfig(
-        dsoRules().payload.config
+        dsoRules().payload.config,
+        CantonTimestamp.MaxValue,
       ) shouldBe FeaturedAppUnderlockConfig(
         enforcementEnabled = false,
         basicLockThreshold = BigDecimal(5_000_000),
