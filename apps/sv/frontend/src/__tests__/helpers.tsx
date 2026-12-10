@@ -76,6 +76,15 @@ export async function navigateToGovernancePage(user: UserEvent): Promise<void> {
   await user.click(screen.getByTestId('navlink-governance'));
 }
 
+// Logs in as `userId` without the login form.
+//
+// The test config uses `hs-256-unsafe` auth. On mount, `UserProvider` logs in
+// as the user id stored in `sessionStorage`, which keeps it for the rest of
+// the test file.
+export const loginOnMount: (userId: string) => void = userId => {
+  window.sessionStorage.setItem('canton.network.wallet.userid', userId);
+};
+
 // Switches the config to dApp mode for the rest of the current test.
 export const enableDappMode: () => void = () => {
   // Mutate in place: the common config reader captures the window.splice_config object at module
