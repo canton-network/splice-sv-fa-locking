@@ -122,16 +122,24 @@ object ScanJsonSupport {
   implicit val encodeEventHistoryItem: Encoder.AsObject[EventHistoryItem] =
     omitWhenNone(
       omitWhenNone(
-        reEncode(
-          EventHistoryItem.encodeEventHistoryItem,
-          "update",
-          _.update,
+        omitWhenNone(
+          omitWhenNone(
+            reEncode(
+              EventHistoryItem.encodeEventHistoryItem,
+              "update",
+              _.update,
+            ),
+            "submitting_app_provider",
+            _.submittingAppProvider,
+          ),
+          "asset_activity_records",
+          _.assetActivityRecords,
         ),
-        "submitting_app_provider",
-        _.submittingAppProvider,
+        "extra_app_activity_records",
+        _.extraAppActivityRecords,
       ),
-      "asset_activity_records",
-      _.assetActivityRecords,
+      "extra_asset_activity_records",
+      _.extraAssetActivityRecords,
     )
 
   implicit val encodeEventHistoryResponse: Encoder.AsObject[EventHistoryResponse] =

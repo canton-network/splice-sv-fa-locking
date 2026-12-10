@@ -528,6 +528,8 @@ MAY_BE_ABSENT = {
     ("ExercisedEvent", "interface_id"),  # for choices that are not inherited from an interface
     ("UpdateHistoryTransactionV2", "external_transaction_hash"),  # for transactions not signed externally
     ("EventHistoryItem", "asset_activity_records"),  # omitted when the event has no asset activity
+    ("EventHistoryItem", "extra_app_activity_records"),  # omitted when the event has no extra app activity
+    ("EventHistoryItem", "extra_asset_activity_records"),  # omitted when the event has no extra asset activity
     ("EventHistoryItem", "submitting_app_provider"),  # omitted when the submitter is not a featured-app
 }
 
