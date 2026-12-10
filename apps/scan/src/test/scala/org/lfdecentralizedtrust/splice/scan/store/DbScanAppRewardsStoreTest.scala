@@ -6,7 +6,7 @@ import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.lifecycle.FutureUnlessShutdown
 import org.lfdecentralizedtrust.splice.scan.rewards.{RewardComputationInputs, RewardIssuanceParams}
 import org.lfdecentralizedtrust.splice.scan.store.db.{
-  DbAppActivityRecordStore,
+  DbActivityRecordMetaStore,
   DbExtraActivityRecordStore,
   DbScanAppRewardsStore,
 }
@@ -1780,18 +1780,20 @@ class DbScanAppRewardsStoreTest
         loggerFactory,
       )
     } yield {
-      val appActivityRecordStore = new DbAppActivityRecordStore(
+      val metaStore = new DbActivityRecordMetaStore(
         storage.underlying,
         updateHistory,
-        DbAppActivityRecordStore.IngestionVersions(1, 0),
+        extraActivityRecordStore,
+        DbActivityRecordMetaStore.IngestionVersions(1, 0),
         isFirstSv,
-        initialRound = 0L,
+        // TODO(#249): pinned off until the extra-activity ingestion pipeline is live.
+        extraReady = () => Future.successful(false),
         loggerFactory,
       )
       val store = new DbScanAppRewardsStore(
         storage.underlying,
         updateHistory,
-        appActivityRecordStore,
+        metaStore,
         extraActivityRecordStore,
         rewardMintingAllowanceTolerance,
         loggerFactory,

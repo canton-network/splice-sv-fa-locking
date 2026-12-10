@@ -34,7 +34,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.Integration
 import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
 import org.lfdecentralizedtrust.splice.scan.store.ScanExtraActivityRecordStore
 import org.lfdecentralizedtrust.splice.scan.store.db.{
-  DbAppActivityRecordStore,
+  DbActivityRecordMetaStore,
   DbScanAppRewardsStore,
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanAppRewardsStore.{
@@ -50,6 +50,7 @@ import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInt
 
 import java.io.File
 import scala.collection.mutable
+import scala.concurrent.Future
 import scala.concurrent.duration.FiniteDuration
 import scala.jdk.CollectionConverters.*
 
@@ -166,18 +167,20 @@ class CryptoHashEquivalenceIntegrationTest extends IntegrationTest with WalletTe
         .futureValue
       val extraActivityRecordStore =
         ScanExtraActivityRecordStore(svParty, participantId, storage, loggerFactory).futureValue
-      val appActivityRecordStore = new DbAppActivityRecordStore(
+      val metaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
-        DbAppActivityRecordStore.IngestionVersions(1, 0),
+        extraActivityRecordStore,
+        DbActivityRecordMetaStore.IngestionVersions(1, 0),
         isFirstSv = false,
-        initialRound = 0L,
+        // TODO(#249): pinned off until the extra-activity ingestion pipeline is live.
+        extraReady = () => Future.successful(false),
         loggerFactory,
       )
       rewardsStore = new DbScanAppRewardsStore(
         storage,
         updateHistory,
-        appActivityRecordStore,
+        metaStore,
         extraActivityRecordStore,
         BigDecimal(0.001),
         loggerFactory,
