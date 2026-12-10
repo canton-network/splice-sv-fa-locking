@@ -107,7 +107,7 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
 }
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
-import org.lfdecentralizedtrust.splice.util.{HasHealth, ValueJsonCodecTranscode}
+import org.lfdecentralizedtrust.splice.util.{HasHealth, SwitchOverTimes, ValueJsonCodecTranscode}
 
 import scala.concurrent.{ExecutionContextExecutor, Future, blocking}
 import cats.implicits.*
@@ -388,6 +388,22 @@ class ScanApp(
         storage,
         loggerFactory,
       )
+      // EXPERIMENT (do not merge): constructed here so the `extraReady` thunk below
+      // can close over it directly; the ingestion/trigger registrations still happen
+      // in their original position further down.
+      rewardsReferenceStore <- ScanRewardsReferenceStore(
+        key = ScanRewardsReferenceStore.Key(
+          dsoParty = dsoParty,
+          synchronizerId = synchronizerId,
+        ),
+        storage,
+        loggerFactory,
+        retryProvider,
+        domainMigrationId,
+        participantId,
+        config.automation.ingestion,
+        config.parameters.defaultLimit,
+      )
       activityRecordMetaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
@@ -397,9 +413,20 @@ class ScanApp(
           config.activityIngestionUserVersion.fold(0)(_.toInt),
         ),
         config.isFirstSv,
-        // TODO(#249): pinned off until the extra-activity ingestion pipeline
-        // is live. A later change passes `() => clock.now >= switchoverTime`.
-        extraReady = () => false,
+        extraReady = () => {
+          implicit val tc: TraceContext = TraceContext.empty
+          rewardsReferenceStore
+            .lookupDsoRulesAsOf(clock.now)
+            .map(
+              _.exists(dr =>
+                SwitchOverTimes.hasSwitchedOverAsOf(
+                  clock.now,
+                  dr,
+                  SwitchOverTimes.UseCip104AmendedCalculationAfter,
+                )
+              )
+            )
+        },
         loggerFactory,
       )
       appActivityRecordStore = new DbAppActivityRecordStore(
@@ -477,19 +504,6 @@ class ScanApp(
       dsoAnsResolver = new DsoAnsResolver(
         dsoParty,
         config.spliceInstanceNames.nameServiceNameAcronym.toLowerCase(),
-      )
-      rewardsReferenceStore <- ScanRewardsReferenceStore(
-        key = ScanRewardsReferenceStore.Key(
-          dsoParty = dsoParty,
-          synchronizerId = synchronizerId,
-        ),
-        storage,
-        loggerFactory,
-        retryProvider,
-        domainMigrationId,
-        participantId,
-        config.automation.ingestion,
-        config.parameters.defaultLimit,
       )
       _ = {
         automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
