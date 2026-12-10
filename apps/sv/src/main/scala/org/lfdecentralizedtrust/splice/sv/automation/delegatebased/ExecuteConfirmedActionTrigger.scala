@@ -267,7 +267,9 @@ class ExecuteConfirmedActionTrigger(
               ),
               action.dsoRules_CreateFeaturedAppUnderlockInstructionValue.underlocked,
             )
-            FeaturedAppUnderlockStatusUpdateTrigger.isCurrent(store, status).map(!_)
+            FeaturedAppUnderlockStatusUpdateTrigger
+              .isCurrent(store, status, context.clock.now)
+              .map(!_)
           case action =>
             throw new UnsupportedOperationException(
               show"DsoRules $action is not yet supported"

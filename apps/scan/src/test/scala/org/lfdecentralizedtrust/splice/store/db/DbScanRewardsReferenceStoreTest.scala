@@ -24,7 +24,6 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletconfig.{
   RewardVersion,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.decentralizedsynchronizer as decentralizedsynchronizerCodegen
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.governancelockmanagement as governancelockmanagementCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.types.Round
 import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   cometbft as cometbftCodegen,
@@ -37,9 +36,15 @@ import org.lfdecentralizedtrust.splice.scan.rewards.AssetActivityParams
 import org.lfdecentralizedtrust.splice.scan.store.ScanRewardsReferenceStore
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanRewardsReferenceStore
 import org.lfdecentralizedtrust.splice.store.{HardLimit, Limit, PageLimit, StoreTestBase, TcsStore}
-import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{
+  Contract,
+  ResourceTemplateDecoder,
+  SwitchOverTimes,
+  TemplateJsonDecoder,
+}
 import slick.jdbc.JdbcProfile
 
+import java.time.Instant
 import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
@@ -103,8 +108,14 @@ class DbScanRewardsReferenceStoreTest
       val rulesEnforcementDisabled =
         dsoRules(svs = Map.empty).copy(createdAt = ts(100).toInstant)
       val rulesEnforcementEnabled =
-        dsoRules(svs = Map.empty, featuredAppUnderlockEnforcementEnabled = true)
-          .copy(createdAt = ts(200).toInstant)
+        dsoRules(
+          svs = Map.empty,
+          svOperationsSwitchOverTimes = Some(
+            Map(
+              SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement -> Instant.EPOCH
+            )
+          ),
+        ).copy(createdAt = ts(200).toInstant)
       for {
         _ <- initWithAcs()(store.multiDomainAcsStore)
         _ <- sync1.create(rulesEnforcementDisabled, recordTime = ts(100).toInstant)(
@@ -1349,7 +1360,7 @@ class DbScanRewardsReferenceStoreTest
 
   private def dsoRules(
       svs: Map[String, dsorulesCodegen.SvInfo],
-      featuredAppUnderlockEnforcementEnabled: Boolean = false,
+      svOperationsSwitchOverTimes: Option[Map[String, Instant]] = None,
   ) = {
     val templateId = dsorulesCodegen.DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID
     val newSynchronizerId = "new-domain-id"
@@ -1379,18 +1390,8 @@ class DbScanRewardsReferenceStoreTest
         Optional.empty(),
         Optional.empty(),
         Optional.empty(),
+        svOperationsSwitchOverTimes.map(_.asJava).toJava,
         Optional.empty(),
-        Option
-          .when(featuredAppUnderlockEnforcementEnabled)(
-            new governancelockmanagementCodegen.GovernanceLockManagementConfig(
-              Optional.of(java.lang.Boolean.TRUE),
-              Optional.empty(),
-              Optional.empty(),
-              Optional.empty(),
-              Optional.empty(),
-            )
-          )
-          .toJava,
       ),
       Collections.emptyMap(),
       true,

@@ -86,6 +86,7 @@ import org.lfdecentralizedtrust.splice.util.{
   AssignedContract,
   Contract,
   ResourceTemplateDecoder,
+  SwitchOverTimes,
   TemplateJsonDecoder,
 }
 
@@ -3579,6 +3580,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
   def dsoRules(
       svs: java.util.Map[String, SvInfo] = Collections.emptyMap(),
       epoch: Long = 123,
+      svOperationsSwitchOverTimes: Map[String, Instant] = Map.empty,
   ) = {
     val newSynchronizerId = "new-domain-id"
     val template = new DsoRules(
@@ -3605,7 +3607,8 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         Optional.empty(),
         Optional.empty(), // voteCooldownTime`
         Optional.empty(), // nextScheduledLogicalSynchronizerUpgrade`
-        Optional.empty(), // svOperationsSwitchOverTimes
+        if (svOperationsSwitchOverTimes.isEmpty) Optional.empty()
+        else Optional.of(svOperationsSwitchOverTimes.asJava),
         Optional.empty(), // governanceLockManagementConfig
       ),
       Collections.emptyMap(),
@@ -4781,13 +4784,29 @@ class DbSvDsoStoreTest
 
     "apply the Daml defaults to an unset config" in {
       FeaturedAppUnderlockConfig.fromDsoRulesConfig(
-        dsoRules().payload.config
+        dsoRules().payload.config,
+        CantonTimestamp.MaxValue,
       ) shouldBe FeaturedAppUnderlockConfig(
         enforcementEnabled = false,
         basicLockThreshold = BigDecimal(5_000_000),
         assetMovingLockThreshold = BigDecimal(5_000_000),
         assetLockThreshold = BigDecimal(25_000_000),
       )
+    }
+
+    "enable enforcement once the switch-over time has passed" in {
+      val asOf = CantonTimestamp.Epoch.plusSeconds(1000)
+      def enabledAt(switchOverTimes: Map[String, Instant]) = {
+        val config = dsoRules(svOperationsSwitchOverTimes = switchOverTimes).payload.config
+        FeaturedAppUnderlockConfig.fromDsoRulesConfig(config, asOf).enforcementEnabled
+      }
+      val key = SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement
+      enabledAt(Map(key -> asOf.minusSeconds(1).toInstant)) shouldBe true
+      enabledAt(Map(key -> asOf.toInstant)) shouldBe true
+      enabledAt(Map(key -> asOf.plusSeconds(1).toInstant)) shouldBe false
+      enabledAt(
+        Map(SwitchOverTimes.HideFeaturedAppRightFromProvider -> asOf.minusSeconds(1).toInstant)
+      ) shouldBe false
     }
   }
 
