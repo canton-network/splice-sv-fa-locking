@@ -67,8 +67,8 @@ trait ScanRewardsReferenceStore extends AppStore {
 
   /** Returns the providers and opsParties of the FeaturedAppRights active as of the given time.
     *
-    * If `featuredAppUnderlockEnforcementEnabled` is set in the DsoRules active as of the given time,
-    * then suspended FeaturedAppRights (with `underlockPermanentAt` set) are ignored.
+    * If the `cip-127/enable-featured-app-underlock-enforcement` switch-over time in the DsoRules
+    * has passed, then suspended FeaturedAppRights (with `underlockPermanentAt` set) are ignored.
     *
     * If a provider has multiple FeaturedAppRights, their opsParties are combined,
     * the highest activityWeight is used, and the highest appKind is used

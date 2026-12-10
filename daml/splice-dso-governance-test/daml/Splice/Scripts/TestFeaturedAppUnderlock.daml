@@ -5,6 +5,7 @@ module Splice.Scripts.TestFeaturedAppUnderlock where
 
 import DA.Action (when)
 import DA.Assert
+import DA.TextMap qualified as TextMap
 import DA.Time
 import Daml.Script
 
@@ -21,7 +22,6 @@ import Splice.Scripts.Util
 
 defaultGovernanceLockManagementConfig : GovernanceLockManagementConfig
 defaultGovernanceLockManagementConfig = GovernanceLockManagementConfig with
-  featuredAppUnderlockEnforcementEnabled = None
   featuredAppBasicLockThreshold = None
   featuredAppAssetMovingLockThreshold = None
   featuredAppAssetLockThreshold = None
@@ -113,11 +113,11 @@ setupUnderlockEnforcePermanent enable = do
 
   when enable do
     [(_, dsoRules)] <- query @DsoRules app.dso
+    now <- getTime
     confirmAndExecutionAction app $ ARC_DsoRules with
       dsoAction = SRARC_SetConfig DsoRules_SetConfig with
         newConfig = dsoRules.config with
-          governanceLockManagementConfig = Some defaultGovernanceLockManagementConfig with
-            featuredAppUnderlockEnforcementEnabled = Some True
+          svOperationsSwitchOverTimes = Some (TextMap.fromList [(enableFeaturedAppUnderlockEnforcementSwitchOverKey, now)])
         baseConfig = Some dsoRules.config
 
   Some rightCid <- getFeaturedAppRight app provider
