@@ -4363,8 +4363,8 @@ class DbSvDsoStoreTest
 
   "listFeaturedAppUnderlockInstructionSample" should {
 
-    def listPairs(store: SvDsoStore, limit: Int = 100) = store
-      .listFeaturedAppUnderlockInstructionSample(PageLimit.tryCreate(limit))(
+    def listPairs(store: SvDsoStore, limit: Int = 100, includeSuspensions: Boolean = true) = store
+      .listFeaturedAppUnderlockInstructionSample(PageLimit.tryCreate(limit), includeSuspensions)(
         traceContext
       )
       .map(_.map(r => r.instruction.contractId -> r.featuredAppRightCid))
@@ -4409,6 +4409,29 @@ class DbSvDsoStoreTest
           underlocked.contractId -> featuredRight.contractId,
           recovered.contractId -> featuredRight.contractId,
           expired.contractId -> featuredRight.contractId,
+        )
+      }
+    }
+
+    "return only recovery instructions unless suspensions are included" in {
+      val provider = userParty(1)
+      val right = featuredAppRight(provider)
+      val underlocked = featuredAppUnderlockInstruction(provider, underlocked = true)
+      val recovered = featuredAppUnderlockInstruction(provider, underlocked = false)
+      for {
+        store <- mkStore()
+        _ <- dummyDomain.create(dsoRules())(store.multiDomainAcsStore)
+        _ <- dummyDomain.create(right)(store.multiDomainAcsStore)
+        _ <- MonadUtil.sequentialTraverse(Seq(underlocked, recovered))(
+          dummyDomain.create(_)(store.multiDomainAcsStore)
+        )
+        withoutSuspensions <- listPairs(store, includeSuspensions = false)
+        withSuspensions <- listPairs(store, includeSuspensions = true)
+      } yield {
+        withoutSuspensions shouldBe Seq(recovered.contractId -> right.contractId)
+        withSuspensions should contain theSameElementsAs Seq(
+          underlocked.contractId -> right.contractId,
+          recovered.contractId -> right.contractId,
         )
       }
     }
@@ -4667,21 +4690,31 @@ class DbSvDsoStoreTest
       }
     }
 
-    "consider no provider underlocked if enforcement is disabled" in {
-      val suspended = userParty(1)
-      val notSuspended = userParty(2)
+    "only lift suspensions while enforcement is disabled" in {
+      val suspendedRecovered = userParty(1)
+      val suspendedUnderlocked = userParty(2)
+      val notSuspendedUnderlocked = userParty(3)
+      val notSuspendedOver = userParty(4)
       for {
         store <- mkStoreWith(
           rights = Seq(
-            featuredAppRight(suspended, underlockPermanentAt = suspendedAt),
-            featuredAppRight(notSuspended),
-          )
+            featuredAppRight(suspendedRecovered, underlockPermanentAt = suspendedAt),
+            featuredAppRight(suspendedUnderlocked, underlockPermanentAt = suspendedAt),
+            featuredAppRight(notSuspendedUnderlocked),
+            featuredAppRight(notSuspendedOver),
+          ),
+          locks = Seq(
+            faLock(suspendedRecovered, BigDecimal(100)),
+            faLock(suspendedUnderlocked, BigDecimal(10)),
+            faLock(notSuspendedOver, BigDecimal(100)),
+          ),
         )
         result <- store.listFeaturedAppUnderlockStatusChanges(
           enforced.copy(enforcementEnabled = false)
         )
       } yield {
-        result shouldBe Seq(FeaturedAppUnderlockStatus(suspended, underlocked = false))
+        // A suspension stays until the provider locks enough, and no new suspension starts
+        result shouldBe Seq(FeaturedAppUnderlockStatus(suspendedRecovered, underlocked = false))
       }
     }
 

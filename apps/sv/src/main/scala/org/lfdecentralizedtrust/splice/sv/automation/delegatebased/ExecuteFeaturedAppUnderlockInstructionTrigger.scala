@@ -45,7 +45,8 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
       tc: TraceContext
   ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]] =
     store.listFeaturedAppUnderlockInstructionSample(
-      PageLimit.tryCreate(context.config.parallelism)
+      PageLimit.tryCreate(context.config.parallelism),
+      includeSuspensions = true,
     )
 
   override protected def completeTaskAsDsoDelegate(
