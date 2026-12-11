@@ -1,6 +1,7 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.SuppressionRule
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppUnderlockInstruction
@@ -33,7 +34,8 @@ class FeaturedAppUnderlockIntegrationTest
     with WalletTestUtil
     with GovernanceLockTest
     with FeaturedAppUnderlockTestUtil
-    with TriggerTestUtil {
+    with TriggerTestUtil
+    with SvTestUtil {
 
   // The smallest amount a lock can have, so a single lock is enough to meet the threshold
   private val basicLockThreshold = minimumLockAmount
@@ -231,6 +233,80 @@ class FeaturedAppUnderlockIntegrationTest
         },
       )
     }
+  }
+
+  "keep a suspension while the switch-over is in the future, and lift it once the provider locks enough" in {
+    implicit env =>
+      val provider = aliceValidatorBackend.getValidatorPartyId()
+      val permanentUnderlockTrigger =
+        sv1Backend.dsoDelegateBasedAutomation.trigger[FeaturedAppPermanentUnderlockTrigger]
+      def enforcementEnabled() =
+        SwitchOverTimes.hasSwitchedOverAsOf(
+          env.environment.clock.now,
+          sv1Backend.getDsoInfo().dsoRules.payload,
+          SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
+        )
+      aliceValidatorWalletClient.tap(basicLockThreshold)
+
+      actAndCheck(
+        "alice's validator grants itself a FeaturedAppRight without locking anything",
+        eventuallySucceeds() {
+          aliceValidatorWalletClient.selfGrantFeaturedAppRight()
+        },
+      )(
+        "the right is suspended",
+        _ => isSuspended(provider) shouldBe true,
+      )
+
+      actAndCheck(
+        "the SVs move the underlock enforcement switch-over a day into the future",
+        setSvOperationsSwitchOverTime(
+          SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
+          env.environment.clock.now.plus(java.time.Duration.ofDays(1)),
+        ),
+      )(
+        "enforcement is disabled",
+        _ => enforcementEnabled() shouldBe false,
+      )
+
+      clue("the suspension stays, and its grace period passes without an archive") {
+        // The grace period is 5 seconds, and the status update trigger runs every second
+        always(10.seconds, pollIntervalMs = 1000) {
+          isSuspended(provider) shouldBe true
+          underlockInstructionsFor(provider) shouldBe empty
+        }
+        runExpectingNoTask(permanentUnderlockTrigger)
+      }
+
+      actAndCheck(
+        "alice's validator locks enough for a basic featured app",
+        // The lock starts out provisional, and is converted to a full lock as the provider has a right
+        tsv1Operations.createGovernanceLock(
+          aliceValidatorBackend.participantClientWithAdminToken,
+          RichPartyId.local(provider),
+          lockKind = GovernanceLockUtil.LockKind.ProvisionalFeaturedApp,
+          lockSubject = provider.toProtoPrimitive,
+          amount = basicLockThreshold,
+          LockControllers(),
+        ),
+      )(
+        "the suspension is lifted while enforcement is still disabled",
+        _ => {
+          isSuspended(provider) shouldBe false
+          enforcementEnabled() shouldBe false
+        },
+      )
+
+      actAndCheck(
+        "the SVs restore the switch-over",
+        setSvOperationsSwitchOverTime(
+          SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
+          CantonTimestamp.Epoch,
+        ),
+      )(
+        "enforcement is enabled",
+        _ => enforcementEnabled() shouldBe true,
+      )
   }
 
   /** Runs `block` with the status update trigger paused to ensure that the
