@@ -36,15 +36,9 @@ import org.lfdecentralizedtrust.splice.scan.rewards.AssetActivityParams
 import org.lfdecentralizedtrust.splice.scan.store.ScanRewardsReferenceStore
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanRewardsReferenceStore
 import org.lfdecentralizedtrust.splice.store.{HardLimit, Limit, PageLimit, StoreTestBase, TcsStore}
-import org.lfdecentralizedtrust.splice.util.{
-  Contract,
-  ResourceTemplateDecoder,
-  SwitchOverTimes,
-  TemplateJsonDecoder,
-}
+import org.lfdecentralizedtrust.splice.util.{Contract, ResourceTemplateDecoder, TemplateJsonDecoder}
 import slick.jdbc.JdbcProfile
 
-import java.time.Instant
 import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
@@ -100,44 +94,20 @@ class DbScanRewardsReferenceStoreTest
       } yield succeed
     }
 
-    "lookupValidFeaturedAppRightsAsOf ignores suspended rights while underlock enforcement is enabled" in {
+    "lookupValidFeaturedAppRightsAsOf ignores suspended rights" in {
       val store = mkStore()
       val far = featuredAppRight(userParty(1))
       val suspendedFar =
         featuredAppRight(userParty(2), underlockPermanentAt = Some(ts(1000).toInstant))
-      val rulesEnforcementDisabled =
-        dsoRules(svs = Map.empty).copy(createdAt = ts(100).toInstant)
-      val rulesEnforcementEnabled =
-        dsoRules(
-          svs = Map.empty,
-          svOperationsSwitchOverTimes = Some(
-            Map(
-              SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement -> Instant.EPOCH
-            )
-          ),
-        ).copy(createdAt = ts(200).toInstant)
+      // No switch-over is set: the suspension on the right is what counts
+      val rules = dsoRules(svs = Map.empty).copy(createdAt = ts(100).toInstant)
       for {
         _ <- initWithAcs()(store.multiDomainAcsStore)
-        _ <- sync1.create(rulesEnforcementDisabled, recordTime = ts(100).toInstant)(
-          store.multiDomainAcsStore
-        )
+        _ <- sync1.create(rules, recordTime = ts(100).toInstant)(store.multiDomainAcsStore)
         _ <- createFeaturedAppRight(store, far, ts(100))
         _ <- createFeaturedAppRight(store, suspendedFar, ts(100))
-        _ <- sync1.archive(rulesEnforcementDisabled, recordTime = ts(200).toInstant)(
-          store.multiDomainAcsStore
-        )
-        _ <- sync1.create(rulesEnforcementEnabled, recordTime = ts(200).toInstant)(
-          store.multiDomainAcsStore
-        )
-
-        resultAt150 <- store.lookupValidFeaturedAppRightsAsOf(ts(150))
-        _ = resultAt150.map(_.contract.contractId) should contain theSameElementsAs Seq(
-          far.contractId,
-          suspendedFar.contractId,
-        )
-
-        resultAt200 <- store.lookupValidFeaturedAppRightsAsOf(ts(200))
-        _ = resultAt200.map(_.contract.contractId) shouldBe Seq(far.contractId)
+        result <- store.lookupValidFeaturedAppRightsAsOf(ts(100))
+        _ = result.map(_.contract.contractId) shouldBe Seq(far.contractId)
       } yield succeed
     }
 
@@ -1359,8 +1329,7 @@ class DbScanRewardsReferenceStoreTest
     )
 
   private def dsoRules(
-      svs: Map[String, dsorulesCodegen.SvInfo],
-      svOperationsSwitchOverTimes: Option[Map[String, Instant]] = None,
+      svs: Map[String, dsorulesCodegen.SvInfo]
   ) = {
     val templateId = dsorulesCodegen.DsoRules.TEMPLATE_ID_WITH_PACKAGE_ID
     val newSynchronizerId = "new-domain-id"
@@ -1390,7 +1359,7 @@ class DbScanRewardsReferenceStoreTest
         Optional.empty(),
         Optional.empty(),
         Optional.empty(),
-        svOperationsSwitchOverTimes.map(_.asJava).toJava,
+        Optional.empty(),
         Optional.empty(),
       ),
       Collections.emptyMap(),
