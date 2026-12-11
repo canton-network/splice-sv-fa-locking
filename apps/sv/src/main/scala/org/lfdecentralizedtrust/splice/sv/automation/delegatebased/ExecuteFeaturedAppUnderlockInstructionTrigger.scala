@@ -16,7 +16,9 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRig
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.FeaturedAppUnderlockInstruction
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.PageLimit
-import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRulesConfig
+import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
+import org.lfdecentralizedtrust.splice.sv.store.{FeaturedAppUnderlockConfig, SvDsoStore}
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -25,6 +27,11 @@ import scala.concurrent.{ExecutionContext, Future}
   *
   * Instructions whose provider has no right are not sampled: they cannot be
   * executed, and are left for the expiry automation.
+  *
+  * Instructions that record an underlock are only sampled while underlock
+  * enforcement is enabled: executing them fails otherwise, so they are left
+  * for the expiry automation. Instructions that record a recovery are always
+  * sampled.
   */
 class ExecuteFeaturedAppUnderlockInstructionTrigger(
     override protected val context: TriggerContext,
@@ -41,13 +48,24 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
     ] {
   private val store = svTaskContext.dsoStore
 
+  private def enforcementEnabled(config: DsoRulesConfig): Boolean =
+    FeaturedAppUnderlockConfig
+      .fromDsoRulesConfig(
+        config,
+        FeaturedAppUnderlockStatusUpdateTrigger.enforcementGateAsOf(context),
+      )
+      .enforcementEnabled
+
   override protected def retrieveTasks()(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]] =
-    store.listFeaturedAppUnderlockInstructionSample(
-      PageLimit.tryCreate(context.config.parallelism),
-      includeSuspensions = true,
-    )
+    for {
+      dsoRules <- store.getDsoRules()
+      tasks <- store.listFeaturedAppUnderlockInstructionSample(
+        PageLimit.tryCreate(context.config.parallelism),
+        includeSuspensions = enforcementEnabled(dsoRules.payload.config),
+      )
+    } yield tasks
 
   override protected def completeTaskAsDsoDelegate(
       task: SvDsoStore.FeaturedAppUnderlockInstructionWithRight,
@@ -92,5 +110,8 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
       featuredAppRight <- store.multiDomainAcsStore.lookupContractById(
         FeaturedAppRight.COMPANION
       )(task.featuredAppRightCid)
-    } yield instruction.isEmpty || featuredAppRight.isEmpty
+      dsoRules <- store.getDsoRules()
+    } yield instruction.isEmpty || featuredAppRight.isEmpty ||
+      // Underlock enforcement was disabled after the task was retrieved
+      (task.instruction.payload.underlocked && !enforcementEnabled(dsoRules.payload.config))
 }
