@@ -1242,9 +1242,16 @@ trait SvDsoStore
     *
     * Instructions whose provider has no right cannot be executed, so they
     * are left for the expiry automation.
+    *
+    * If `includeSuspensions` is false, only instructions that record a
+    * recovery (`underlocked = false`) are returned: executing one that records
+    * an underlock fails while underlock enforcement is disabled, so it is left
+    * for the expiry automation. Filtering in SQL keeps blocked suspensions
+    * from filling the sample and delaying lifts.
     */
   def listFeaturedAppUnderlockInstructionSample(
-      limit: Limit
+      limit: Limit,
+      includeSuspensions: Boolean,
   )(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]]
@@ -1265,11 +1272,13 @@ trait SvDsoStore
 
   /** List the featured app providers whose underlock status differs from the one on their `FeaturedAppRight`.
     *
-    * A provider is underlocked if enforcement is enabled and its full featured app locks sum to less than
-    * the threshold of its app kind. A provider with several rights, which `DsoRules_MergeFeaturedAppRights`
-    * eventually merges, is recorded as underlocked if any right is, and must meet the threshold of the
-    * highest of their app kinds. Providers with a `FeaturedAppUnderlockInstruction` awaiting execution are skipped, as
-    * executing it updates their right.
+    * A provider is underlocked if its full featured app locks sum to less than the threshold of its app kind.
+    * The underlock enforcement switch-over (`config.enforcementEnabled`) only gates new suspensions: a provider
+    * that is not suspended is reported as underlocked only if it is enabled. A suspended provider is reported
+    * as recovered once it locks enough, whatever `config.enforcementEnabled` says, and stays suspended otherwise.
+    * A provider with several rights, which `DsoRules_MergeFeaturedAppRights` eventually merges, is recorded as
+    * underlocked if any right is, and must meet the threshold of the highest of their app kinds. Providers with a
+    * `FeaturedAppUnderlockInstruction` awaiting execution are skipped, as executing it updates their right.
     *
     * @param provider only consider this provider, used to recheck a single provider's status
     */
@@ -2156,6 +2165,9 @@ case class AppRewardCouponsSum(featured: BigDecimal, unfeatured: BigDecimal)
 
 /** The featured app underlock settings of a `GovernanceLockManagementConfig`, with the defaults of
   * `Splice.DSO.GovernanceLockManagement` applied.
+  *
+  * @param enforcementEnabled whether the `cip-127/enable-featured-app-underlock-enforcement` switch-over
+  *   has passed. It allows new suspensions and archives. Lifts do not depend on it.
   */
 final case class FeaturedAppUnderlockConfig(
     enforcementEnabled: Boolean,
@@ -2171,9 +2183,12 @@ object FeaturedAppUnderlockConfig {
   val defaultAssetMovingLockThreshold: BigDecimal = BigDecimal(5_000_000)
   val defaultAssetLockThreshold: BigDecimal = BigDecimal(25_000_000)
 
+  /** @param asOf the time as of which to check the enforcement switch-over. SV automation passes
+    *   `now - clockSkewAutomationDelay`, so that the check in Daml on ledger time also passes.
+    */
   def fromDsoRulesConfig(
       config: splice.dsorules.DsoRulesConfig,
-      now: CantonTimestamp,
+      asOf: CantonTimestamp,
   ): FeaturedAppUnderlockConfig = {
     val lockConfig = config.governanceLockManagementConfig.toScala
     def threshold(
@@ -2185,7 +2200,7 @@ object FeaturedAppUnderlockConfig {
       lockConfig.flatMap(get(_).toScala).fold(default)(BigDecimal(_))
     FeaturedAppUnderlockConfig(
       enforcementEnabled = SwitchOverTimes.hasSwitchedOverAsOf(
-        now,
+        asOf,
         config,
         SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
       ),
