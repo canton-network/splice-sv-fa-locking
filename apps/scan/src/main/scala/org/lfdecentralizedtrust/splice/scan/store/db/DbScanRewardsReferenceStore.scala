@@ -37,7 +37,6 @@ import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
   PackageQualifiedName,
-  SwitchOverTimes,
   TemplateJsonDecoder,
 }
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
@@ -275,20 +274,11 @@ class DbScanRewardsReferenceStore private (
   )(implicit
       tc: TraceContext
   ): Future[Seq[ContractWithState[FeaturedAppRight.ContractId, FeaturedAppRight]]] =
-    for {
-      dsoRules <- lookupDsoRulesAsOf(asOf)
-      rights <- tcsStore.listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
-    } yield {
-      val enforcementEnabled = dsoRules.exists(
-        SwitchOverTimes.hasSwitchedOverAsOf(
-          asOf,
-          _,
-          SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement,
-        )
-      )
-      if (enforcementEnabled) rights.filterNot(_.contract.payload.underlockPermanentAt.isPresent)
-      else rights
-    }
+    // The ledger is the authority on suspensions: suspended rights create no markers, whatever the
+    // underlock enforcement switch-over says, so they do not count for traffic-based app rewards either.
+    tcsStore
+      .listAllContractsAsOf(FeaturedAppRight.COMPANION, asOf)
+      .map(_.filterNot(_.contract.payload.underlockPermanentAt.isPresent))
 
   def lookupOpenMiningRoundsAsOf(
       asOf: CantonTimestamp

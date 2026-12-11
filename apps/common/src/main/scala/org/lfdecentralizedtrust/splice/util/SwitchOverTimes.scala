@@ -24,9 +24,13 @@ object SwitchOverTimes {
     */
   val HideFeaturedAppRightFromProvider = "cip-127/hide-featured-app-right-from-provider"
 
-  /** At or after this time, the rights of featured app providers that do not meet governance locking
-    * requirements are suspended, and archived once the underlock grace period has passed without the
-    * provider locking enough.
+  /** Gates new suspensions of underlocked featured app rights and the archival of suspended rights
+    * whose grace period has passed. Lifting a suspension is not gated: a suspension stays until the
+    * provider locks enough, whatever this switch-over says. If the switch-over moves into the future,
+    * new suspensions and archives stop until it passes again.
+    *
+    * SV automation checks it as of `now - clockSkewAutomationDelay`, so that the check in Daml on the
+    * ledger time also passes.
     * Must match `enableFeaturedAppUnderlockEnforcementSwitchOverKey` in `DsoRules.daml`.
     *
     * TODO(canton-network/splice-sv-fa-locking#297): make this a default
