@@ -8,7 +8,7 @@ import { ThemeProvider } from '@emotion/react';
 import { theme } from '../../../../../common/frontend/lib/theme';
 import { CreateProposal } from '../../routes/createProposal';
 import userEvent from '@testing-library/user-event';
-import { Wrapper } from '../helpers';
+import { loginOnMount, Wrapper } from '../helpers';
 import { createProposalActions } from '../../utils/governance';
 import { http, HttpResponse } from 'msw';
 import { dsoInfo } from '@canton-network/splice-common-test-handlers';
@@ -50,11 +50,8 @@ async function checkActionSelection(actionName: string, actionValue: string, tes
   expect(actionInput.textContent).toBe(action!.name);
 }
 
-// The SV app's /v1/dso endpoint requires authentication, so log in before rendering
-// (matches the UserProvider's session-restore path for test auth).
-beforeAll(() => {
-  window.sessionStorage.setItem('canton.network.wallet.userid', 'sv1');
-});
+// The SV app's /v1/dso endpoint requires authentication.
+beforeAll(() => loginOnMount('sv1'));
 
 describe('Create Proposal', () => {
   test('Does not render the form while dsoInfo is pending, then lands on +7d default', async () => {

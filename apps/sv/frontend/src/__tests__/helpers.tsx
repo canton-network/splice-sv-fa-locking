@@ -22,7 +22,7 @@ import { requireOperatorConfig, SvConfigProvider, useSvConfig } from '../utils';
 import { UserEvent } from '@testing-library/user-event';
 import { scanUrl } from './setup/setup';
 
-const testQueryClient = new QueryClient({
+export const testQueryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchInterval: 500,
@@ -75,6 +75,15 @@ export async function navigateToGovernancePage(user: UserEvent): Promise<void> {
   expect(await screen.findByTestId('navlink-governance')).toBeInTheDocument();
   await user.click(screen.getByTestId('navlink-governance'));
 }
+
+// Logs in as `userId` without the login form.
+//
+// The test config uses `hs-256-unsafe` auth. On mount, `UserProvider` logs in
+// as the user id stored in `sessionStorage`, which keeps it for the rest of
+// the test file.
+export const loginOnMount: (userId: string) => void = userId => {
+  window.sessionStorage.setItem('canton.network.wallet.userid', userId);
+};
 
 // Switches the config to dApp mode for the rest of the current test.
 export const enableDappMode: () => void = () => {

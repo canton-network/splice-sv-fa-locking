@@ -236,6 +236,40 @@ describe('Vote Modal', () => {
     const expiryDate = await screen.findByTestId('vote-request-modal-expires-at');
     expect(expiryDate.textContent).toEqual('Did not expire');
   });
+
+  test('shows the provider of an unfeature instruction vote', async () => {
+    const providerParty = 'provider::1220abc';
+    render(
+      <ThemeProvider theme={theme}>
+        <QueryClientProvider client={queryClient}>
+          <VotesHooksContext.Provider value={provider}>
+            <VoteModalContent
+              voteRequestContractId={'contractId' as ContractId<VoteRequest>}
+              actionReq={{
+                tag: 'ARC_DsoRules',
+                value: {
+                  dsoAction: {
+                    tag: 'SRARC_CreateRevokeFeaturedAppRightInstruction',
+                    value: { provider: providerParty },
+                  },
+                },
+              }}
+              requester="sv1"
+              getMemberName={() => 'sv1'}
+              reason={{ body: 'reason', url: 'https://vote-request-url.com' }}
+              voteBefore={dayjs().add(1, 'day').toDate()}
+              rejectedVotes={[]}
+              acceptedVotes={[]}
+            />
+          </VotesHooksContext.Provider>
+        </QueryClientProvider>
+      </ThemeProvider>
+    );
+
+    expect(await screen.findByText('Provider')).toBeDefined();
+    expect(screen.getByDisplayValue(providerParty)).toBeDefined();
+    expect(screen.queryByText('Not yet implemented for this action')).toBeNull();
+  });
 });
 
 describe('security checks', () => {
