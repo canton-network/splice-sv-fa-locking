@@ -448,6 +448,23 @@ testUnderlockSuspendAfterSwitchOverMovedFails = do
   state <- underlockPermanentAtOf app provider
   state === None
 
+testUnderlockReobservationWithSwitchOverInFutureFails : Script ()
+testUnderlockReobservationWithSwitchOverInFutureFails = do
+  (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
+  provider <- allocateParty "provider"
+  _ <- grantFeaturedAppRight app provider
+  setUnderlockStatus app sv1 provider True
+  Some deadline <- underlockPermanentAtOf app provider
+
+  disableUnderlockEnforcement app
+
+  -- A re-observation can shorten the deadline, so it is gated like a new suspension.
+  createUnderlockInstruction app provider True
+  executeUnderlockInstructionMustFail app sv1 provider
+
+  state <- underlockPermanentAtOf app provider
+  state === Some deadline
+
 testUnderlockLiftWithSwitchOverInFuture : Script ()
 testUnderlockLiftWithSwitchOverInFuture = do
   (app, _, (sv1, _, _, _)) <- initMainNetWithUnderlockEnforcement
