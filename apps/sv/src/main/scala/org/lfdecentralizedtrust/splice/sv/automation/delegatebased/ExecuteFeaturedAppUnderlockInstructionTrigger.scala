@@ -9,6 +9,7 @@ import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
   PollingParallelTaskExecutionTrigger,
   TaskOutcome,
+  TaskStale,
   TaskSuccess,
   TriggerContext,
 }
@@ -56,6 +57,13 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
       )
       .enforcementEnabled
 
+  // Underlock enforcement was disabled after the task was retrieved
+  private def isBlockedByDisabledEnforcement(
+      task: SvDsoStore.FeaturedAppUnderlockInstructionWithRight,
+      config: DsoRulesConfig,
+  ): Boolean =
+    task.instruction.payload.underlocked && !enforcementEnabled(config)
+
   override protected def retrieveTasks()(implicit
       tc: TraceContext
   ): Future[Seq[SvDsoStore.FeaturedAppUnderlockInstructionWithRight]] =
@@ -76,28 +84,34 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
     val instruction = task.instruction.payload
     for {
       dsoRules <- store.getDsoRules()
-      cmd = dsoRules.exercise(
-        _.exerciseDsoRules_ExecuteFeaturedAppUnderlockInstruction(
-          task.instruction.contractId,
-          task.featuredAppRightCid,
-          controller,
-        )
-      )
-      _ <- svTaskContext
-        .connection(SpliceLedgerConnectionPriority.Low)
-        .submit(
-          Seq(store.key.svParty),
-          Seq(store.key.dsoParty),
-          cmd,
-        )
-        .noDedup
-        .withSynchronizerId(dsoRules.domain)
-        .yieldUnit()
-    } yield TaskSuccess(
-      s"Applied underlock instruction ${task.instruction.contractId} " +
-        s"(underlocked = ${instruction.underlocked}) " +
-        s"to the FeaturedAppRight of ${instruction.provider}"
-    )
+      outcome <-
+        if (isBlockedByDisabledEnforcement(task, dsoRules.payload.config))
+          Future.successful(TaskStale)
+        else
+          svTaskContext
+            .connection(SpliceLedgerConnectionPriority.Low)
+            .submit(
+              Seq(store.key.svParty),
+              Seq(store.key.dsoParty),
+              dsoRules.exercise(
+                _.exerciseDsoRules_ExecuteFeaturedAppUnderlockInstruction(
+                  task.instruction.contractId,
+                  task.featuredAppRightCid,
+                  controller,
+                )
+              ),
+            )
+            .noDedup
+            .withSynchronizerId(dsoRules.domain)
+            .yieldUnit()
+            .map(_ =>
+              TaskSuccess(
+                s"Applied underlock instruction ${task.instruction.contractId} " +
+                  s"(underlocked = ${instruction.underlocked}) " +
+                  s"to the FeaturedAppRight of ${instruction.provider}"
+              )
+            )
+    } yield outcome
   }
 
   override protected def isStaleTask(
@@ -112,6 +126,5 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
       )(task.featuredAppRightCid)
       dsoRules <- store.getDsoRules()
     } yield instruction.isEmpty || featuredAppRight.isEmpty ||
-      // Underlock enforcement was disabled after the task was retrieved
-      (task.instruction.payload.underlocked && !enforcementEnabled(dsoRules.payload.config))
+      isBlockedByDisabledEnforcement(task, dsoRules.payload.config)
 }
