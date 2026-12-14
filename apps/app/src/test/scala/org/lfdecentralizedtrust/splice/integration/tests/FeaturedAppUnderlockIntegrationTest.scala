@@ -27,7 +27,7 @@ import org.slf4j.event.Level
 import java.time.Instant
 import scala.concurrent.duration.*
 
-@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32
+@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_33
 class FeaturedAppUnderlockIntegrationTest
     extends IntegrationTest
     with WalletTestUtil

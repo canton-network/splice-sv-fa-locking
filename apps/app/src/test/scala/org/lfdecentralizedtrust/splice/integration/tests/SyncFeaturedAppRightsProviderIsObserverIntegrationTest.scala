@@ -21,7 +21,6 @@ import org.lfdecentralizedtrust.splice.util.{
   AmuletConfigUtil,
   SvTestUtil,
   SwitchOverTimes,
-  Tags,
 }
 
 import scala.concurrent.duration.*
@@ -34,6 +33,7 @@ import scala.jdk.OptionConverters.*
   * amulet version in both directions: making a provider an observer also makes its participant an
   * informee of the new right, which needs the new package versions.
   */
+@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_33
 class SyncFeaturedAppRightsProviderIsObserverIntegrationTest
     extends ExpiryWithMinimalVettedPackagesIntegrationTestBase
     with AmuletConfigUtil
@@ -59,7 +59,7 @@ class SyncFeaturedAppRightsProviderIsObserverIntegrationTest
         )(c)
       )
 
-  "Featured app rights are synced to the switch-over only for providers that vet a supporting amulet version" taggedAs Tags.SpliceDsoGovernance_0_1_32 in {
+  "Featured app rights are synced to the switch-over only for providers that vet a supporting amulet version" in {
     implicit env =>
       val alice = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       val bob = onboardWalletUser(bobWalletClient, bobValidatorBackend)

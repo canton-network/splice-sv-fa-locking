@@ -451,7 +451,7 @@ class GovernanceLockTimeBasedIntegrationTest
 
     // Unlock and withdraw tests are grouped together because testing withdrawal requires a vesting
     // lock, which is created by unlocking a full lock
-    s"TSv${ops.version} multi-step unlock and withdraw with custom controllers" taggedAs Tags.SpliceAmulet_0_1_26 in {
+    s"TSv${ops.version} multi-step unlock and withdraw with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
       implicit env =>
         testUnlockAndWithdrawProposals(
           makeControllers = parties =>
@@ -467,7 +467,7 @@ class GovernanceLockTimeBasedIntegrationTest
         )
     }
 
-    s"TSv${ops.version} single-step unlock and withdraw with custom controllers" taggedAs Tags.SpliceAmulet_0_1_26 in {
+    s"TSv${ops.version} single-step unlock and withdraw with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
       implicit env =>
         testUnlockAndWithdrawProposals(
           makeControllers =
@@ -746,7 +746,7 @@ class GovernanceLockTimeBasedIntegrationTest
       }
   }
 
-  "ExpireUnlockProposalTrigger archives expired unlock proposals" taggedAs Tags.SpliceAmulet_0_1_26 in {
+  "ExpireUnlockProposalTrigger archives expired unlock proposals" taggedAs Tags.SpliceAmulet_0_1_27 in {
     implicit env =>
       val trigger = sv1Backend.dsoDelegateBasedAutomation.trigger[ExpireUnlockProposalTrigger]
       val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
@@ -805,7 +805,7 @@ class GovernanceLockTimeBasedIntegrationTest
       }
   }
 
-  "ExpireWithdrawVestedFundsProposalTrigger archives expired withdrawal proposals" taggedAs Tags.SpliceAmulet_0_1_26 in {
+  "ExpireWithdrawVestedFundsProposalTrigger archives expired withdrawal proposals" taggedAs Tags.SpliceAmulet_0_1_27 in {
     implicit env =>
       val trigger =
         sv1Backend.dsoDelegateBasedAutomation.trigger[ExpireWithdrawVestedFundsProposalTrigger]

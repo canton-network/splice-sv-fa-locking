@@ -25,7 +25,7 @@ import org.lfdecentralizedtrust.splice.util.{
   WalletTestUtil,
 }
 
-@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32
+@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_33
 class RevokeFeaturedAppRightInstructionTimeBasedIntegrationTest
     extends IntegrationTest
     with WalletTestUtil

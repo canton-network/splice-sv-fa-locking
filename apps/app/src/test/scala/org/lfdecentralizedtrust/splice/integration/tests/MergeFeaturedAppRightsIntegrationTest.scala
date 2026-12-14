@@ -14,7 +14,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.MergeFeatured
 import org.lfdecentralizedtrust.splice.util.{TriggerTestUtil, WalletTestUtil}
 import org.slf4j.event.Level
 
-@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32
+@org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_33
 class MergeFeaturedAppRightsIntegrationTest
     extends IntegrationTest
     with WalletTestUtil

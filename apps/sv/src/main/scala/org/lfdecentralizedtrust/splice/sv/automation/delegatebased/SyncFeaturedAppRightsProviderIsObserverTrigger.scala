@@ -85,7 +85,7 @@ class SyncFeaturedAppRightsProviderIsObserverTrigger(
       )
       .map(
         _.exists(version =>
-          version >= DarResources.amulet_0_1_26.metadata.version &&
+          version >= DarResources.amulet_0_1_27.metadata.version &&
             !svConfig.allIgnoredAmuletVersions.contains(version.toString)
         )
       )

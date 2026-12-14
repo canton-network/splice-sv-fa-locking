@@ -125,7 +125,7 @@ trait PackageVersionSupport extends NamedLogging {
       PackageIdResolver.Package.SpliceDsoGovernance,
       now,
       DarResources.dsoGovernance,
-      DarResources.dsoGovernance_0_1_32,
+      DarResources.dsoGovernance_0_1_33,
       ignoreRedundantCheck = false,
     )
 
@@ -140,7 +140,7 @@ trait PackageVersionSupport extends NamedLogging {
       PackageIdResolver.Package.SpliceDsoGovernance,
       now,
       DarResources.dsoGovernance,
-      DarResources.dsoGovernance_0_1_32,
+      DarResources.dsoGovernance_0_1_33,
       ignoreRedundantCheck = false,
     )
 
@@ -155,7 +155,7 @@ trait PackageVersionSupport extends NamedLogging {
       PackageIdResolver.Package.SpliceAmulet,
       now,
       DarResources.amulet,
-      DarResources.amulet_0_1_26,
+      DarResources.amulet_0_1_27,
       ignoreRedundantCheck = false,
     )
 

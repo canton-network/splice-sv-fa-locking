@@ -515,7 +515,7 @@ class GovernanceLockIntegrationTest
         checkUpdatedLocks = substitutionTransferCheckUpdatedLocks(_.bob),
       )
 
-    s"TSv${ops.version} multi-step substitution with custom controllers" taggedAs Tags.SpliceAmulet_0_1_26 in {
+    s"TSv${ops.version} multi-step substitution with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
       implicit env =>
         customControllers.testProposal(ops, gl.substitution.GovernanceLockSubstitution.COMPANION)(
           substitutionProposalArgs(
@@ -530,7 +530,7 @@ class GovernanceLockIntegrationTest
         )
     }
 
-    s"TSv${ops.version} single-step substitution with custom controllers" taggedAs Tags.SpliceAmulet_0_1_26 in {
+    s"TSv${ops.version} single-step substitution with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
       implicit env =>
         customControllers
           .testProposalAcceptance(ops, gl.substitution.GovernanceLockSubstitution.COMPANION)(
@@ -585,7 +585,7 @@ class GovernanceLockIntegrationTest
         checkUpdatedLocks = substitutionTransferCheckUpdatedLocks(newOwner),
       )
 
-    s"TSv${ops.version} multi-step transfer with custom controllers" taggedAs Tags.SpliceAmulet_0_1_26 in {
+    s"TSv${ops.version} multi-step transfer with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
       implicit env =>
         customControllers.testProposal(ops, gl.transfer.GovernanceLockTransfer.COMPANION)(
           transferProposalArgs(
@@ -603,7 +603,7 @@ class GovernanceLockIntegrationTest
       case `tsv1Operations` =>
       // Single-step transfers require multiple proposers, which are only supported with TSv2
       case `tsv2Operations` =>
-        s"TSv${ops.version} single-step transfer with custom controllers" taggedAs Tags.SpliceAmulet_0_1_26 in {
+        s"TSv${ops.version} single-step transfer with custom controllers" taggedAs Tags.SpliceAmulet_0_1_27 in {
           implicit env =>
             customControllers
               .testProposalAcceptance(ops, gl.transfer.GovernanceLockTransfer.COMPANION)(
