@@ -236,6 +236,28 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
+    "fail assertCompleteActivity on a pre-extras round when the extras side started late" in {
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          8L,
+          Some(10L),
+        )
+        result <- metaStore.assertCompleteActivity(7L).failed
+      } yield {
+        result.getMessage should include("Incomplete app activity")
+        result.getMessage should include(
+          "extra: earliest_ingested_round=Some(8), last_archived_round=Some(10)"
+        )
+      }
+    }
+
     "report CannotProvide for ingestionStatusForRound when either side does" in {
       for {
         metaStore <- newStores()
