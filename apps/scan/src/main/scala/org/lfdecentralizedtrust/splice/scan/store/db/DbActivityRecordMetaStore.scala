@@ -211,20 +211,6 @@ class DbActivityRecordMetaStore(
 
   // ============ Public combine overrides ============
 
-  override def startedIngestingAt(implicit tc: TraceContext): Future[Option[CantonTimestamp]] =
-    appStartedIngestingAt
-      .zip(
-        cachedStartedIngestingAt(
-          extraStartedIngestingAtRef,
-          lookupExtraActivityRecordMeta().map(_.map(_.startedIngestingAt)),
-        )
-      )
-      .map {
-        case (Some(a), Some(e)) => Some(if (a.isBefore(e)) a else e)
-        case (someA, None) => someA
-        case (None, someE) => someE
-      }
-
   override def earliestRoundWithCompleteAppActivity()(implicit
       tc: TraceContext
   ): Future[Option[Long]] =
@@ -475,7 +461,6 @@ class DbActivityRecordMetaStore(
       "extraActivity.lookupExtraActivityRecordMeta",
     )
 
-  private val extraStartedIngestingAtRef = new AtomicReference[Option[CantonTimestamp]](None)
   private val extraMetaChecked = new AtomicBoolean(false)
 
   // ============ Shared helpers ============

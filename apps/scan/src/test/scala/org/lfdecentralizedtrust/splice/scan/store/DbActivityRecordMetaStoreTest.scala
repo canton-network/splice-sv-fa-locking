@@ -34,11 +34,9 @@ class DbActivityRecordMetaStoreTest
     "return None for all round-completion queries when neither side has a meta row" in {
       for {
         metaStore <- newStores()
-        startedAt <- metaStore.startedIngestingAt
         earliestComplete <- metaStore.earliestRoundWithCompleteAppActivity()
         latestComplete <- metaStore.latestRoundWithCompleteAppActivity()
       } yield {
-        startedAt shouldBe None
         earliestComplete shouldBe None
         latestComplete shouldBe None
       }
@@ -272,39 +270,6 @@ class DbActivityRecordMetaStoreTest
         combined <- metaStore.ingestionStatusForRound(20L)
       } yield {
         combined shouldBe RoundIngestionStatus.Undetermined
-      }
-    }
-
-    "take the min of startedIngestingAt when both sides have a value" in {
-      for {
-        metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(
-          CantonTimestamp.ofEpochMicro(1000L),
-          4L,
-          None,
-        )
-        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
-          CantonTimestamp.ofEpochMicro(500L),
-          4L,
-          None,
-        )
-        combined <- metaStore.startedIngestingAt
-      } yield {
-        combined shouldBe Some(CantonTimestamp.ofEpochMicro(500L))
-      }
-    }
-
-    "fall back to the single non-None startedIngestingAt when only one side has a meta row" in {
-      for {
-        metaStore <- newStores()
-        _ <- metaStore.insertAppActivityRecordMetaForTesting(
-          CantonTimestamp.ofEpochMicro(1000L),
-          4L,
-          None,
-        )
-        combined <- metaStore.startedIngestingAt
-      } yield {
-        combined shouldBe Some(CantonTimestamp.ofEpochMicro(1000L))
       }
     }
 

@@ -3,7 +3,6 @@
 
 package org.lfdecentralizedtrust.splice.scan.store
 
-import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.tracing.TraceContext
 
 import scala.concurrent.Future
@@ -27,9 +26,6 @@ trait ActivityRecordMetaStore {
   def latestRoundWithCompleteAppActivity()(implicit
       tc: TraceContext
   ): Future[Option[Long]]
-
-  /** The record time of the first activity record in the store. */
-  def startedIngestingAt(implicit tc: TraceContext): Future[Option[CantonTimestamp]]
 }
 
 object ActivityRecordMetaStore {
