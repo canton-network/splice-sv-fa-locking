@@ -2,6 +2,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.util
 
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{
@@ -12,25 +13,33 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.ActionRequir
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.{
   SRARC_CreateFeaturedAppConfigUpdateInstruction,
+  SRARC_CreateRevokeFeaturedAppRightInstruction,
   SRARC_GrantFeaturedAppRight,
+  SRARC_RevokeFeaturedAppRight,
 }
+import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
 import com.digitalasset.canton.util.ShowUtil.*
 
-// This validates FeaturedAppRight grant and amend actions, before the vote-requests are created for them.
+// This validates FeaturedAppRight grant, amend and revoke actions, before the vote-requests are created for them.
 //  - For grant action this confirms that right does not exist for the `provider`.
 //  - For both grant and amend actions: this confirms that parties present in `opsParties` are
 //    - Distinct, and different from `provider`
 //    - Are not present in any FeaturedAppRight in ACS (either as `provider` or `opsParties`)
+//  - For a direct revoke, this confirms that revoke instructions are not yet
+//    supported and that the right exists.
+//  - For a revoke instruction, this confirms that revoke instructions are
+//    supported and that the `provider` has a right.
 // But this does not check the in-flight vote-requests; which is done by the UI directly.
 object FeaturedAppRightValidator {
 
   def validateFeaturedAppRightAction(
       action: ActionRequiringConfirmation,
       store: SvDsoStore,
+      packageVersionSupport: PackageVersionSupport,
   )(implicit ec: ExecutionContext, tc: TraceContext): Future[Either[String, Unit]] = {
     action match {
       case arc: ARC_DsoRules =>
@@ -58,11 +67,111 @@ object FeaturedAppRightValidator {
                   case Right(()) => validateAmend(store, entry._1, entry._2)
                 }
             }
+          case revoke: SRARC_RevokeFeaturedAppRight =>
+            validateRevoke(
+              store,
+              packageVersionSupport,
+              revoke.dsoRules_RevokeFeaturedAppRightValue.rightCid,
+            )
+          case create: SRARC_CreateRevokeFeaturedAppRightInstruction =>
+            validateRevokeInstruction(
+              store,
+              packageVersionSupport,
+              create.dsoRules_CreateRevokeFeaturedAppRightInstructionValue.provider,
+            )
           case _ => Future.successful(Right(()))
         }
       case _ => Future.successful(Right(()))
     }
   }
+
+  // The SV UI creates this vote only while revoke instructions are not
+  // supported; once they are, a revoke instruction replaces it.
+  private def validateRevoke(
+      store: SvDsoStore,
+      packageVersionSupport: PackageVersionSupport,
+      rightCid: FeaturedAppRight.ContractId,
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[Either[String, Unit]] =
+    supportsRevokeInstruction(store, packageVersionSupport).flatMap {
+      case true =>
+        Future.successful(
+          Left(
+            s"Cannot revoke featured app right ${rightCid.contractId} " +
+              "directly while revoke_featured_app_right_instruction is " +
+              "supported; create an " +
+              "SRARC_CreateRevokeFeaturedAppRightInstruction vote for its " +
+              "provider instead."
+          )
+        )
+      case false =>
+        store.multiDomainAcsStore
+          .lookupContractById(FeaturedAppRight.COMPANION)(rightCid)
+          .map {
+            // The store can trail the ledger, so a right created just now
+            // may be missing.
+            case None =>
+              Left(
+                "No featured app right with contract id " +
+                  s"${rightCid.contractId} is known to this SV. If it was " +
+                  "created just now, retry shortly: this SV may not have " +
+                  "ingested it yet."
+              )
+            case Some(_) => Right(())
+          }
+    }
+
+  private def validateRevokeInstruction(
+      store: SvDsoStore,
+      packageVersionSupport: PackageVersionSupport,
+      provider: String,
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+  ): Future[Either[String, Unit]] =
+    supportsRevokeInstruction(store, packageVersionSupport).flatMap {
+      case false =>
+        Future.successful(
+          Left(
+            "Cannot create a revoke instruction for provider " +
+              s"$provider while revoke_featured_app_right_instruction is " +
+              "not supported; create an SRARC_RevokeFeaturedAppRight vote " +
+              "instead."
+          )
+        )
+      case true =>
+        PartyId.fromProtoPrimitive(provider, "provider") match {
+          case Left(err) =>
+            Future.successful(Left(s"Invalid provider party id: $err"))
+          case Right(providerParty) =>
+            store.lookupFeaturedAppRight(providerParty).map {
+              // The store can trail the ledger, so a right granted just now
+              // may be missing.
+              case None =>
+                Left(
+                  s"Provider $provider has no featured app right known to " +
+                    "this SV. If it was granted just now, retry shortly: " +
+                    "this SV may not have ingested it yet."
+                )
+              case Some(_) => Right(())
+            }
+        }
+    }
+
+  // The SV app's feature-support endpoint reports the same check as
+  // `revoke_featured_app_right_instruction`.
+  private def supportsRevokeInstruction(
+      store: SvDsoStore,
+      packageVersionSupport: PackageVersionSupport,
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[Boolean] =
+    packageVersionSupport
+      .supportsFeaturedAppUnderlock(
+        Seq(store.key.dsoParty),
+        CantonTimestamp.now(),
+      )
+      .map(_.supported)
 
   private def validateAmend(
       store: SvDsoStore,

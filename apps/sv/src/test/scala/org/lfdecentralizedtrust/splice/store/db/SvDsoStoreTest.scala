@@ -47,9 +47,11 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.ansentrycont
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.{
   SRARC_AddSv,
   SRARC_CreateFeaturedAppConfigUpdateInstruction,
+  SRARC_CreateRevokeFeaturedAppRightInstruction,
   SRARC_CreateUnallocatedUnclaimedActivityRecord,
   SRARC_GrantFeaturedAppRight,
   SRARC_OffboardSv,
+  SRARC_RevokeFeaturedAppRight,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.da.types.Tuple2
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.OpenMiningRound
@@ -61,7 +63,12 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.types.Round
 import org.lfdecentralizedtrust.splice.codegen.java.splice.wallet.payment.{PaymentAmount, Unit}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.wallet.subscriptions.*
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
-import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
+import org.lfdecentralizedtrust.splice.environment.{
+  DarResources,
+  PackageVersionSupport,
+  RetryProvider,
+}
+import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport.FeatureSupport
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
 import org.lfdecentralizedtrust.splice.store.{
@@ -1284,6 +1291,44 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
     }
 
     "validateFeaturedAppRightAction" should {
+      def packageVersionSupport(
+          revokeInstructionSupported: Boolean
+      ): PackageVersionSupport = {
+        val support = mock[PackageVersionSupport]
+        when(
+          support.supportsFeaturedAppUnderlock(
+            any[Seq[PartyId]],
+            any[CantonTimestamp],
+          )(any[TraceContext])
+        ).thenReturn(
+          Future.successful(
+            FeatureSupport(supported = revokeInstructionSupported, Seq.empty)
+          )
+        )
+        support
+      }
+
+      // Only the revoke checks consult the vetting state.
+      val unusedPackageVersionSupport = mock[PackageVersionSupport]
+
+      def revokeAction(rightCid: String): ARC_DsoRules =
+        new ARC_DsoRules(
+          new SRARC_RevokeFeaturedAppRight(
+            new DsoRules_RevokeFeaturedAppRight(
+              new splice.amulet.FeaturedAppRight.ContractId(rightCid)
+            )
+          )
+        )
+
+      def revokeInstructionAction(provider: PartyId): ARC_DsoRules =
+        new ARC_DsoRules(
+          new SRARC_CreateRevokeFeaturedAppRightInstruction(
+            new DsoRules_CreateRevokeFeaturedAppRightInstruction(
+              provider.toProtoPrimitive
+            )
+          )
+        )
+
       def opsList(ps: Seq[PartyId]): Optional[java.util.List[String]] =
         Optional.of(ps.map(_.toProtoPrimitive).asJava)
 
@@ -1356,6 +1401,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(providerParty(1), Seq(userParty(1))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(s"parties already in use: ${providerParty(1)} (on right $cid)")
       }
@@ -1369,6 +1415,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(providerParty(2), Seq(userParty(5))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Right(())
       }
@@ -1383,6 +1430,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(providerParty(2), Seq(userParty(1))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(s"parties already in use: ${userParty(1)} (on right $cid)")
       }
@@ -1398,6 +1446,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(providerParty(2), Seq(providerParty(1))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(s"parties already in use: ${providerParty(1)} (on right $cid)")
       }
@@ -1413,6 +1462,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(userParty(1), Seq(userParty(5))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(s"parties already in use: ${userParty(1)} (on right $cid)")
       }
@@ -1423,6 +1473,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(providerParty(2), Seq(userParty(1), userParty(1))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(
           s"duplicate exist in opsParties, in the config update request for provider: ${providerParty(2)}"
@@ -1435,6 +1486,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             grantAction(providerParty(2), Seq(providerParty(2))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(
           s"provider specified in opsParties, in the config update request for provider: ${providerParty(2)}"
@@ -1447,6 +1499,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             amendAction(providerParty(9), Seq.empty, Seq(userParty(1))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(
           s"no FeaturedAppRight found for provider: ${providerParty(9).toProtoPrimitive}"
@@ -1466,6 +1519,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             amendAction(providerParty(1), Seq(userParty(1)), Seq(userParty(2))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Left(s"parties already in use: ${userParty(2)} (on right $cid2)")
       }
@@ -1479,6 +1533,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             amendAction(providerParty(1), Seq(userParty(1)), Seq(userParty(1))),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Right(())
       }
@@ -1503,6 +1558,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
               Seq((providerParty(2), Seq(userParty(2)), Seq(userParty(3)))),
             ),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result.isLeft shouldBe true
       }
@@ -1522,6 +1578,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
               Seq((providerParty(2), Seq(userParty(2)), Seq(userParty(2)))),
             ),
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Right(())
       }
@@ -1532,8 +1589,94 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
           result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
             removeUserAction,
             store,
+            unusedPackageVersionSupport,
           )
         } yield result shouldBe Right(())
+      }
+
+      "accept a revoke of an existing right and reject a missing one" in {
+        val existingCid = nextCid()
+        val missingCid = nextCid()
+        val support = packageVersionSupport(revokeInstructionSupported = false)
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(
+            featuredAppRight(providerParty(1), contractId = existingCid)
+          )(store.multiDomainAcsStore)
+          existing <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            revokeAction(existingCid),
+            store,
+            support,
+          )
+          missing <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            revokeAction(missingCid),
+            store,
+            support,
+          )
+        } yield {
+          existing shouldBe Right(())
+          missing shouldBe Left(
+            s"No featured app right with contract id $missingCid is known to this SV. If it was created just now, retry shortly: this SV may not have ingested it yet."
+          )
+        }
+      }
+
+      "reject a revoke while revoke instructions are supported" in {
+        val cid = nextCid()
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(
+            featuredAppRight(providerParty(1), contractId = cid)
+          )(store.multiDomainAcsStore)
+          result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            revokeAction(cid),
+            store,
+            packageVersionSupport(revokeInstructionSupported = true),
+          )
+        } yield result shouldBe Left(
+          s"Cannot revoke featured app right $cid directly while revoke_featured_app_right_instruction is supported; create an SRARC_CreateRevokeFeaturedAppRightInstruction vote for its provider instead."
+        )
+      }
+
+      "accept a revoke instruction only for a featured provider" in {
+        val support = packageVersionSupport(revokeInstructionSupported = true)
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(featuredAppRight(providerParty(1)))(
+            store.multiDomainAcsStore
+          )
+          featured <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            revokeInstructionAction(providerParty(1)),
+            store,
+            support,
+          )
+          noRight <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            revokeInstructionAction(providerParty(2)),
+            store,
+            support,
+          )
+        } yield {
+          featured shouldBe Right(())
+          noRight shouldBe Left(
+            s"Provider ${providerParty(2).toProtoPrimitive} has no featured app right known to this SV. If it was granted just now, retry shortly: this SV may not have ingested it yet."
+          )
+        }
+      }
+
+      "reject a revoke instruction while instructions are unsupported" in {
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(featuredAppRight(providerParty(1)))(
+            store.multiDomainAcsStore
+          )
+          result <- FeaturedAppRightValidator.validateFeaturedAppRightAction(
+            revokeInstructionAction(providerParty(1)),
+            store,
+            packageVersionSupport(revokeInstructionSupported = false),
+          )
+        } yield result shouldBe Left(
+          s"Cannot create a revoke instruction for provider ${providerParty(1).toProtoPrimitive} while revoke_featured_app_right_instruction is not supported; create an SRARC_RevokeFeaturedAppRight vote instead."
+        )
       }
     }
 
