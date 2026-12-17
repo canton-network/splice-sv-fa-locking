@@ -310,17 +310,17 @@ object SqlIndexInitializer {
         on user_wallet_txlog_store (store_id, splice_text_hash(tracking_id))
         where tracking_id is not null
       """) ++
-      List("dso_acs_store", "scan_acs_store").flatMap(tableName =>
+      List(
+        "dso_acs_store",
+        "scan_acs_store",
+        "user_wallet_acs_store",
+        "external_party_wallet_acs_store",
+      ).flatMap(tableName =>
         replace(s"${tableName}_sid_mid_glt_gls", s"${tableName}_sid_mid_glt_glsh")(sqlu"""
           create index concurrently if not exists #${tableName}_sid_mid_glt_glsh
           on #$tableName (store_id, migration_id, governance_lock_type, splice_text_hash(governance_lock_subject))
           where governance_lock_type is not null
         """)
-      ) ++
-      // No query of these stores looks up governance locks by type and subject.
-      List[IndexAction](
-        IndexAction.Drop("user_wallet_acs_store_sid_mid_glt_gls"),
-        IndexAction.Drop("external_party_wallet_acs_store_sid_mid_glt_gls"),
       )
   }
 }
