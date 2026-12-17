@@ -23,11 +23,14 @@ module Splice.GovernanceLock.Request (
 
 import DA.Action (unless)
 import DA.Fail (ActionFailWithStatus)
+import DA.Map qualified as Map
 import DA.Optional
 import DA.Text qualified as Text
 import DA.Time
 import DA.Validation
 
+import Splice.Amulet (SvRewardCoupon)
+import Splice.Amulet.TokenApiUtils (getFromContextU, issuingRoundsContextKey, openRoundContextKey, svRewardCouponsContextKey)
 import Splice.AmuletConfig (GovernanceLockConfig)
 import Splice.AmuletRules
 import Splice.Api.Token.MetadataV1
@@ -40,13 +43,17 @@ import Splice.GovernanceLock.Substitution
 import Splice.GovernanceLock.Transfer
 import Splice.GovernanceLock.Unlock
 import Splice.GovernanceLock.Withdraw
+import Splice.Round
 import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
+import Splice.Types
+import Splice.Util
 import Splice.Util.Memo
 import Splice.Util.Parser
 
 data GovernanceLockRequest
   = GLR_CreateGovernanceLock with
       fullSpecification : FullLockSpecification
+      svRewardCouponPercentage : Optional Decimal
   | GLR_UnlockGovernanceLock with
       target : GovernanceLockKey
       unlockAmount : Decimal
@@ -100,9 +107,9 @@ governanceLock_transferFactoryV1_transferImpl dso actors arg@V1.TransferFactory_
   request <- parseGovernanceLockRequestTSv1 dso transfer.sender transfer.receiver state.governanceLockConfig transfer.meta
 
   case request of
-    GLR_CreateGovernanceLock fullSpecification -> do
+    GLR_CreateGovernanceLock fullSpecification svRewardCouponPercentage -> do
       checkActors actors [[transfer.sender]]
-      governanceLock_transferFactoryV1_lockImpl dso arg fullSpecification context state
+      governanceLock_transferFactoryV1_lockImpl dso arg fullSpecification svRewardCouponPercentage context state
     GLR_UnlockGovernanceLock target unlockAmount vestingStartTime ->
       governanceLock_transferFactoryV1_unlockImpl actors arg target unlockAmount vestingStartTime context state
     GLR_TransferLock source newOwner newControllers transferAmount ->
@@ -116,13 +123,37 @@ governanceLock_transferFactoryV1_lockImpl
   :  Party
   -> V1.TransferFactory_Transfer
   -> FullLockSpecification
+  -> Optional Decimal
   -> ExternalPartyTransferContext
   -> ExternalPartyConfigState
   -> Update V1.TransferInstructionResult
-governanceLock_transferFactoryV1_lockImpl dso V1.TransferFactory_Transfer{transfer} specification context state = do
-  let funds = TUF_LiquidFunds with
+governanceLock_transferFactoryV1_lockImpl dso V1.TransferFactory_Transfer{transfer, extraArgs} specification optSvRewardCouponPercentage context state = do
+  funds <- case optSvRewardCouponPercentage of
+    None ->
+      pure TUF_LiquidFunds with
         amount = transfer.amount
         holdings = transfer.inputHoldingCids
+
+    Some svRewardCouponPercentage -> do
+      -- The lock is funded only from the coupons, so can't also include liquid funds
+      requireMatchExpected ("transfer.amount", transfer.amount) 0.0
+      svRewardCoupons <- getFromContextU @[ContractId SvRewardCoupon] extraArgs.context svRewardCouponsContextKey
+      openMiningRound <- getFromContextU @(ContractId OpenMiningRound) extraArgs.context openRoundContextKey
+      issuingMiningRoundCids <- getFromContextU @[ContractId IssuingMiningRound] extraArgs.context issuingRoundsContextKey
+      issuingMiningRounds <- Map.fromList <$> forA issuingMiningRoundCids \cid -> do
+        issuingRound <- fetchReferenceData (ForDso with dso) cid
+        pure (issuingRound.round, cid)
+      pure TUF_SvRewardCouponFunds with
+        topUpArgs = SvRewardCouponTopUpArgs with
+          svRewardCoupons
+          svRewardCouponPercentage
+          openMiningRound
+          issuingMiningRounds
+        -- `requireExistingLock = False` is safe because the `GLR_CreateGovernanceLock` handler above
+        -- requires the authority of the lock owner (via its `checkActors` call).
+        -- Callers that act for the owner and must not choose the lock's controllers or SV name use
+        -- `ExternalPartyAmuletRules_MintSvRewardsIntoLock` with `requireExistingLock = True` instead.
+        requireExistingLock = False
 
   (lock, lockCid, changeCid) <- governanceLock_lockForGovernance_impl
     dso funds specification transfer.sender transfer.requestedAt (reasonFromMeta transfer.meta) context state
@@ -323,8 +354,16 @@ governanceLockSpecificationParser LS_Locked = GLS_FullLock <$> fullLockSpecifica
 governanceLockSpecificationParser LS_Vesting = GLS_VestingLock <$> vestingLockSpecificationParser
 
 glr_createGovernanceLock_parser : Parser Memo GovernanceLockRequest
-glr_createGovernanceLock_parser =
-  GLR_CreateGovernanceLock <$> fullLockSpecificationParser
+glr_createGovernanceLock_parser = do
+  fullSpecification <- fullLockSpecificationParser
+  svRewardCouponPercentage <- optionalDecimalMemoFieldParser svRewardCouponPercentageMemoKey
+  case (fullSpecification.kind, svRewardCouponPercentage) of
+    (GLK_SuperValidatorRightsOwner _, _) -> pure ()
+    (_, None) -> pure ()
+    (_, Some _) -> assertFail $ errorInMemoKeyMessage svRewardCouponPercentageMemoKey "SV reward coupons can only fund SV locks"
+  pure GLR_CreateGovernanceLock with
+    fullSpecification
+    svRewardCouponPercentage
 
 glr_unlockGovernanceLock_parser : Party -> Party -> Optional GovernanceLockConfig -> Parser Memo GovernanceLockRequest
 glr_unlockGovernanceLock_parser dso sender config = do
