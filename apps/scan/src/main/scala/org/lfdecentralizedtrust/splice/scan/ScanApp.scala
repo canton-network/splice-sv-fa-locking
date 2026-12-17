@@ -95,6 +95,7 @@ import org.lfdecentralizedtrust.splice.scan.store.historystart.{
   ScanHistoryStart,
 }
 import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbActivityRecordMetaStore,
   DbAppActivityRecordStore,
   DbDsoRulesStore,
   DbScanAppRewardsStore,
@@ -427,13 +428,21 @@ class ScanApp(
         storage,
         loggerFactory,
       )
-      appActivityRecordStore = new DbAppActivityRecordStore(
+      activityRecordMetaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,
-        DbAppActivityRecordStore.IngestionVersions(
+        extraActivityRecordStore,
+        DbActivityRecordMetaStore.IngestionVersions(
           AppActivityComputation.ActivityIngestionCodeVersion,
           config.activityIngestionUserVersion.fold(0)(_.toInt),
         ),
+        config.isFirstSv,
+        loggerFactory,
+      )
+      appActivityRecordStore = new DbAppActivityRecordStore(
+        storage,
+        updateHistory,
+        activityRecordMetaStore,
         config.isFirstSv,
         initialRound.toLong,
         loggerFactory,
@@ -441,7 +450,7 @@ class ScanApp(
       appRewardsStore = new DbScanAppRewardsStore(
         storage,
         updateHistory,
-        appActivityRecordStore,
+        activityRecordMetaStore,
         extraActivityRecordStore,
         config.rewardMintingAllowanceTolerance,
         loggerFactory,
@@ -460,7 +469,7 @@ class ScanApp(
         store,
         updateHistory,
         appRewardsStore,
-        appActivityRecordStore,
+        activityRecordMetaStore,
         storage,
         acsSnapshotStore,
         serviceUserPrimaryParty,
@@ -533,6 +542,7 @@ class ScanApp(
         loggerFactory,
         scanAppMetrics.grpcClientMetrics,
         scanVerdictStore,
+        activityRecordMetaStore,
         domainMigrationId,
         synchronizerId,
         scanAppMetrics.verdictIngestion,
@@ -548,7 +558,7 @@ class ScanApp(
         automation,
         updateHistory,
         appRewardsStore,
-        appActivityRecordStore,
+        activityRecordMetaStore,
         acsSnapshotStore,
         scanEventStore,
         store, // TODO(#7728): switch to DbVotesStore once backfilling is ready
