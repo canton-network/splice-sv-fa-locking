@@ -9,6 +9,7 @@ import com.digitalasset.canton.tracing.{Spanning, TraceContext}
 import io.opentelemetry.api.trace.Tracer
 import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport
 import org.lfdecentralizedtrust.splice.http.v0.definitions.FeatureSupportResponse
+import org.lfdecentralizedtrust.splice.http.v0.definitions.FeatureSupportResponse.RevokeFeaturedAppRightInstruction
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
@@ -31,18 +32,23 @@ trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
         .supportsFeaturedAppUnderlock(Seq(dsoParty), CantonTimestamp.now())
         .map { revokeFeaturedAppRightInstruction =>
           FeatureSupportResponse(
-            revokeFeaturedAppRightInstruction = revokeFeaturedAppRightInstruction.supported
+            revokeFeaturedAppRightInstruction =
+              if (revokeFeaturedAppRightInstruction.supported)
+                RevokeFeaturedAppRightInstruction.Supported
+              else RevokeFeaturedAppRightInstruction.Unsupported
           )
         }
         .recover { case NonFatal(e) =>
-          // Report the revoke right instruction flag as off: the SV UI then
-          // creates the old vote, which is still valid, instead of failing to
-          // load.
+          // Report the revoke right instruction flag as unknown: the SV UI
+          // then keeps the vote type it already shows, or keeps loading,
+          // instead of switching the vote type on a failed check.
           logger.info(
             "Could not determine the revoke right instruction flag",
             e,
           )
-          FeatureSupportResponse(revokeFeaturedAppRightInstruction = false)
+          FeatureSupportResponse(revokeFeaturedAppRightInstruction =
+            RevokeFeaturedAppRightInstruction.Unknown
+          )
         }
     }
 

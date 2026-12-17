@@ -96,17 +96,19 @@ export interface GrantRevokeFeaturedAppFormProps {
 type RevokeFormType = 'Loading' | 'DirectVote' | 'InstructionVote';
 
 // The RevokeFormType that the revoke right instruction flag selects. It is
-// 'Loading' until the flag first arrives, and follows the flag when a later
-// poll changes it.
+// 'Loading' until the flag is first known, and follows the flag when a later
+// poll changes it. While the flag is unknown, because the feature support
+// fails to load or the backend could not determine the flag, it stays as it
+// was.
 const useFormType = (): RevokeFormType => {
-  switch (useFeatureSupport().data?.revokeFeaturedAppRightInstruction) {
-    case undefined:
-      return 'Loading';
-    case false:
-      return 'DirectVote';
-    case true:
-      return 'InstructionVote';
+  const flag = useFeatureSupport().data?.revokeFeaturedAppRightInstruction;
+  const [formType, setFormType] = useState<RevokeFormType>('Loading');
+  const nextFormType: RevokeFormType =
+    flag === undefined ? formType : flag ? 'InstructionVote' : 'DirectVote';
+  if (nextFormType !== formType) {
+    setFormType(nextFormType);
   }
+  return nextFormType;
 };
 
 export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProps> = props => {

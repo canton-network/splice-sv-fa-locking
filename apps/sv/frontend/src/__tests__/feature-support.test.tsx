@@ -2,14 +2,18 @@
 
 import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { beforeAll, describe, expect, test } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { useFeatureSupport } from '../contexts/SvContext';
-import { loginOnMount, Wrapper } from './helpers';
+import { loginOnMount, testQueryClient, Wrapper } from './helpers';
 import { server, svUrl } from './setup/setup';
 
 beforeAll(() => loginOnMount('sv1'));
 
 describe('useFeatureSupport', () => {
+  // The query client is shared between tests: drop the data an earlier test
+  // loaded, so that each test reads its own response.
+  beforeEach(() => testQueryClient.removeQueries({ queryKey: ['featureSupport'] }));
+
   test('reads the revoke right instruction flag', async () => {
     const { result } = renderHook(() => useFeatureSupport(), { wrapper: Wrapper });
 
@@ -18,7 +22,38 @@ describe('useFeatureSupport', () => {
     });
   });
 
-  test('treats a missing revoke right instruction flag as off', async () => {
+  test('reads an unknown revoke right instruction flag', async () => {
+    server.use(
+      http.get(`${svUrl}/v0/admin/feature-support`, () =>
+        HttpResponse.json({ revoke_featured_app_right_instruction: 'unknown' })
+      )
+    );
+
+    const { result } = renderHook(() => useFeatureSupport(), { wrapper: Wrapper });
+
+    await waitFor(() => {
+      expect(result.current.data).toBeDefined();
+      expect(result.current.data?.revokeFeaturedAppRightInstruction).toBeUndefined();
+    });
+  });
+
+  test('reads an unsupported revoke right instruction flag as off', async () => {
+    server.use(
+      http.get(`${svUrl}/v0/admin/feature-support`, () =>
+        HttpResponse.json({
+          revoke_featured_app_right_instruction: 'unsupported',
+        })
+      )
+    );
+
+    const { result } = renderHook(() => useFeatureSupport(), { wrapper: Wrapper });
+
+    await waitFor(() => {
+      expect(result.current.data).toEqual({ revokeFeaturedAppRightInstruction: false });
+    });
+  });
+
+  test('treats a flag missing from an older Scan as off', async () => {
     server.use(http.get(`${svUrl}/v0/admin/feature-support`, () => HttpResponse.json({})));
 
     const { result } = renderHook(() => useFeatureSupport(), { wrapper: Wrapper });

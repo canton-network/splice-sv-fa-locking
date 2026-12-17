@@ -126,7 +126,7 @@ export const buildSvMock = (svUrl: string): HttpHandler[] => [
 
   http.get(`${svUrl}/v0/admin/feature-support`, () => {
     return HttpResponse.json<FeatureSupportResponse>({
-      revoke_featured_app_right_instruction: true,
+      revoke_featured_app_right_instruction: 'supported',
     });
   }),
 

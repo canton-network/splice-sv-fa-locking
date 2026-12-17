@@ -491,5 +491,12 @@ components:
             Whether votes can use
             `SRARC_CreateRevokeFeaturedAppRightInstruction`, i.e. whether
             `splice-dso-governance` 0.1.33 or later is vetted for the DSO
-            party.
-          type: boolean
+            party. `unknown` when the app could not determine it, e.g.
+            while its participant is not connected to the synchronizer.
+            Apps of earlier releases leave the field out; read that as
+            `unsupported`.
+          type: string
+          enum:
+            - "supported"
+            - "unsupported"
+            - "unknown"

@@ -11,6 +11,7 @@ import com.digitalasset.canton.tracing.{NoReportingTracerProvider, TraceContext}
 import io.opentelemetry.api.trace.Tracer
 import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport
 import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport.FeatureSupport
+import org.lfdecentralizedtrust.splice.http.v0.definitions.FeatureSupportResponse.RevokeFeaturedAppRightInstruction
 import org.scalatest.wordspec.AsyncWordSpec
 
 import scala.concurrent.Future
@@ -46,17 +47,31 @@ class HttpFeatureSupportHandlerTest extends AsyncWordSpec with BaseTest {
           traceContext,
           NoReportingTracerProvider.tracer,
         )
-        .map(_.revokeFeaturedAppRightInstruction shouldBe true)
+        .map(
+          _.revokeFeaturedAppRightInstruction shouldBe RevokeFeaturedAppRightInstruction.Supported
+        )
     }
 
-    "report the revoke instruction as unsupported when the lookup fails" in {
+    "report the revoke instruction as unsupported before it is vetted" in {
+      handler(Future.successful(FeatureSupport(supported = false, Seq.empty)))
+        .readFeatureSupport(dsoParty)(
+          executionContext,
+          traceContext,
+          NoReportingTracerProvider.tracer,
+        )
+        .map(
+          _.revokeFeaturedAppRightInstruction shouldBe RevokeFeaturedAppRightInstruction.Unsupported
+        )
+    }
+
+    "report the revoke instruction as unknown when the lookup fails" in {
       handler(Future.failed(new RuntimeException("participant unavailable")))
         .readFeatureSupport(dsoParty)(
           executionContext,
           traceContext,
           NoReportingTracerProvider.tracer,
         )
-        .map(_.revokeFeaturedAppRightInstruction shouldBe false)
+        .map(_.revokeFeaturedAppRightInstruction shouldBe RevokeFeaturedAppRightInstruction.Unknown)
     }
   }
 }

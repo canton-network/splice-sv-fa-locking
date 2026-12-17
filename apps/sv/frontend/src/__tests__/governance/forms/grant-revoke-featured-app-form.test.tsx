@@ -454,16 +454,32 @@ describe('Grant Featured App Form', () => {
   });
 });
 
-const mockRevokeInstructionSupport = (supported: boolean) =>
+// An undefined flag answers 'unknown', as the backend does when it cannot
+// determine it.
+const mockRevokeInstructionSupport = (supported: boolean | undefined) =>
   server.use(
     http.get(`${svUrl}/v0/admin/feature-support`, () =>
-      HttpResponse.json({ revoke_featured_app_right_instruction: supported })
+      HttpResponse.json({
+        revoke_featured_app_right_instruction:
+          supported === undefined ? 'unknown' : supported ? 'supported' : 'unsupported',
+      })
     )
   );
 
 // The test query client outlives each test; drop the feature support an
 // earlier test cached, so that each test sees its own.
 const forgetFeatureSupport = () => testQueryClient.removeQueries({ queryKey: ['featureSupport'] });
+
+// Waits until a poll has loaded feature support without the revoke right
+// instruction flag. The test query client polls every 500 ms.
+const waitForUnknownFlag = () =>
+  waitFor(() => {
+    const data = testQueryClient.getQueryData<{
+      revokeFeaturedAppRightInstruction: boolean | undefined;
+    }>(['featureSupport']);
+    expect(data).toBeDefined();
+    expect(data?.revokeFeaturedAppRightInstruction).toBeUndefined();
+  });
 
 // The form shows the provider field once the revoke form type is known.
 const renderRevokeForm = async () => {
@@ -801,6 +817,34 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
     expect(screen.queryByTestId('revoke-featured-app-partyId')).not.toBeInTheDocument();
     expect(screen.getByTestId('submit-button')).toBeDisabled();
   });
+
+  test('keeps the form while the revoke right instruction flag is unknown', async () => {
+    const user = userEvent.setup();
+    await renderRevokeForm();
+    await user.type(screen.getByTestId('revoke-featured-app-summary'), 'Summary of the proposal');
+
+    mockRevokeInstructionSupport(undefined);
+    await waitForUnknownFlag();
+
+    expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-rightCid-dropdown')).toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-summary')).toHaveValue(
+      'Summary of the proposal'
+    );
+
+    // Once the flag is known again and unchanged, nothing asks to start over.
+    mockRevokeInstructionSupport(false);
+    await waitFor(() => {
+      expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
+        revokeFeaturedAppRightInstruction: false,
+      });
+    });
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-summary')).toHaveValue(
+      'Summary of the proposal'
+    );
+  });
 });
 
 describe('Revoke Featured App Form, revoke right instruction flag on', () => {
@@ -1028,7 +1072,7 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
       http.get(`${svUrl}/v0/admin/feature-support`, async () => {
         requested = true;
         await block;
-        return HttpResponse.json({ revoke_featured_app_right_instruction: true });
+        return HttpResponse.json({ revoke_featured_app_right_instruction: 'supported' });
       })
     );
     render(
@@ -1046,5 +1090,41 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     release();
     await waitForProviderOnlyForm();
     expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+  });
+
+  test('keeps loading while the revoke right instruction flag is unknown', async () => {
+    mockRevokeInstructionSupport(undefined);
+    render(
+      <Wrapper>
+        <GrantRevokeFeaturedAppForm selectedAction="SRARC_RevokeFeaturedAppRight" />
+      </Wrapper>
+    );
+
+    await waitForUnknownFlag();
+    expect(screen.getByTestId('loading-spinner')).toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-partyId')).not.toBeInTheDocument();
+    expect(screen.getByTestId('submit-button')).toBeDisabled();
+
+    mockRevokeInstructionSupport(true);
+    await waitForProviderOnlyForm();
+    expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+  });
+
+  test('keeps the provider-only form while the flag is unknown', async () => {
+    const user = userEvent.setup();
+    await renderProviderOnlyForm();
+    await user.type(screen.getByTestId('revoke-featured-app-summary'), 'Summary of the proposal');
+
+    mockRevokeInstructionSupport(undefined);
+    await waitForUnknownFlag();
+
+    expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-partyId')).toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-rightCid')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('revoke-featured-app-summary')).toHaveValue(
+      'Summary of the proposal'
+    );
   });
 });

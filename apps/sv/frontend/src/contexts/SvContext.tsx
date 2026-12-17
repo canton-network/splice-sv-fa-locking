@@ -42,8 +42,21 @@ export const useDsoInfos = (): UseQueryResult<DsoInfo & Partial<SvInfo>> => {
   });
 };
 
+const revokeInstructionFlag = (flag: string | undefined): boolean | undefined => {
+  switch (flag) {
+    case 'supported':
+      return true;
+    case 'unknown':
+      return undefined;
+    default:
+      // 'unsupported', or left out by a Scan of an earlier release.
+      return false;
+  }
+};
+
 export const useFeatureSupport = (): UseQueryResult<{
-  revokeFeaturedAppRightInstruction: boolean;
+  // Undefined when the backend could not determine it.
+  revokeFeaturedAppRightInstruction: boolean | undefined;
 }> => {
   const { featureSupport } = useGovernanceReadClient();
   return useQuery({
@@ -52,8 +65,9 @@ export const useFeatureSupport = (): UseQueryResult<{
     queryFn: async () => {
       const resp = await featureSupport();
       return {
-        // A Scan of an older release omits the revoke right instruction flag.
-        revokeFeaturedAppRightInstruction: resp.revoke_featured_app_right_instruction === true,
+        revokeFeaturedAppRightInstruction: revokeInstructionFlag(
+          resp.revoke_featured_app_right_instruction
+        ),
       };
     },
   });

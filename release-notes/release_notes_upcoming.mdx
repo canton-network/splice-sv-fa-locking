@@ -54,11 +54,9 @@
       details show whether the targeted featured app right still exists.
       The SV app and Scan report the switch as
       `revoke_featured_app_right_instruction` in their feature-support
-      endpoints. The SV app's create-vote-request endpoint rejects the vote
-      that doesn't match this switch, an `SRARC_RevokeFeaturedAppRight`
-      vote for a contract id that isn't an active featured app right, and
-      an `SRARC_CreateRevokeFeaturedAppRightInstruction` vote for a provider
-      without a featured app right.
+      endpoints: `supported`, `unsupported`, or `unknown` when they cannot
+      determine it. On `unknown` the SV UI keeps the form it shows, or
+      keeps loading.
 
   - Scan
 

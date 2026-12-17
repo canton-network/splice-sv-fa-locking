@@ -26,7 +26,7 @@ export const buildScanMock = (scanUrl: string): HttpHandler[] => [
 
   http.get(`${scanUrl}/v0/feature-support`, () => {
     return HttpResponse.json<FeatureSupportResponse>({
-      revoke_featured_app_right_instruction: true,
+      revoke_featured_app_right_instruction: 'supported',
     });
   }),
 
