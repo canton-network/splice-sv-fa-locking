@@ -803,7 +803,7 @@ setupWithdrawProposal = do
   passTime (days 1)
   vestedUntilTime <- (`addRelTime` seconds (-1)) <$> getTime
   request <- lockRequestV1 registry alice.primaryParty 0.0 $
-    tsv1RequestMemo' GLRT_WithdrawVestedFunds vestingLock.specification
+    tsv1RequestMemo GLRT_WithdrawVestedFunds vestingLock.specification
       (vestingLockMemoEntries times.vestingPeriod times.endTime
         <> withdrawMemo vestedUntilTime
         <> [(targetLockOwnerMemoKey, partyToText alice.primaryParty)])

@@ -383,6 +383,8 @@ class HttpTokenStandardTransferInstructionHandler(
             .map(_._2)
         )
         .getOrElse(Future.successful(Seq.empty))
+      // TODO(canton-network/splice-sv-fa-locking#315):
+      // Add sv-reward-coupons, open-round, and issuing-rounds context for SV top-ups
     } yield build(
       optTransferPreapproval,
       optFeaturedAppRight,

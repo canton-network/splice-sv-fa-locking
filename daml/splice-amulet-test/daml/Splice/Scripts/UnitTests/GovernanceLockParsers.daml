@@ -205,14 +205,25 @@ test_governanceLockRequestTSv1Parser = do
 
   -- Create a lock: the specification is parsed
   expectRequest (run lockManagerParty $ request "create-lock" :: (unlockAmountMemoKey, "1.0") :: faLock) \case
-    GLR_CreateGovernanceLock fullSpecification -> fullSpecification === faSpecification
+    GLR_CreateGovernanceLock fullSpecification _svRewardCouponPercentage -> fullSpecification === faSpecification
     _ -> fail "Expected GLR_CreateGovernanceLock"
 
   -- Create a lock
   expectRequest (run lockManagerParty $ request "create-lock" :: faLock) \case
-    GLR_CreateGovernanceLock fullSpecification ->
+    GLR_CreateGovernanceLock fullSpecification svRewardCouponPercentage -> do
       fullSpecification === faSpecification
+      svRewardCouponPercentage === None
     _ -> fail "Expected GLR_CreateGovernanceLock"
+
+  -- Create a lock funded by SV reward coupons
+  let svLock = [(lockKindMemoKey, governanceLockTagToText GLT_SuperValidator), (lockSubjectMemoKey, "someSv")]
+  expectRequest (run lockManagerParty $ request "create-lock" :: (svRewardCouponPercentageMemoKey, "0.5") :: svLock) \case
+    GLR_CreateGovernanceLock fullSpecification svRewardCouponPercentage -> do
+      fullSpecification === fullLockSpecification (GLK_SuperValidatorRightsOwner "someSv")
+      svRewardCouponPercentage === Some 0.5
+    _ -> fail "Expected GLR_CreateGovernanceLock"
+  expectRequestErrors [errorInMemoKeyMessage svRewardCouponPercentageMemoKey "Invalid Decimal: 'half'"] $
+    run lockManagerParty (request "create-lock" :: (svRewardCouponPercentageMemoKey, "half") :: svLock)
 
   -- Unlock with all fields set
   expectRequest

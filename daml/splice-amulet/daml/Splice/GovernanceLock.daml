@@ -82,6 +82,7 @@ module Splice.GovernanceLock (
   newVestingControllersMemoKey,
   vestingStartTimeMemoKey,
   vestedUntilTimeMemoKey,
+  svRewardCouponPercentageMemoKey,
 
   -- * Utilities
   makeUnfeaturedPaymentContext,
@@ -1033,6 +1034,9 @@ newSubstitutionControllersMemoKey = "new-substitution-controllers"
 
 -- | Memo key that specifies new custom unlock controllers.
 newUnlockControllersMemoKey = "new-unlock-controllers"
+
+-- | Memo key that specifies the percentage of SV reward coupons to mint.
+svRewardCouponPercentageMemoKey = "sv-reward-coupon-percentage"
 
 -- | The memo entries of the kind, subject and status of a lock, in the order of the CIP.
 encodeCommonLockMemoEntries : GovernanceLockKind -> LockState -> [(Text, Text)]

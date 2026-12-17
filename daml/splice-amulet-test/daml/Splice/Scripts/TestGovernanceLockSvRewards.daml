@@ -96,6 +96,42 @@ testMintSvRewardsIntoNewLock = do
   Some lock <- queryContractId alice result.lockCid
   lock.originalLockCid === None
 
+testCreateLockWithSvRewardsTSv1 : Script ()
+testCreateLockWithSvRewardsTSv1 = testCreateLockWithSvRewards tsv1Operations
+
+testCreateLockWithSvRewardsTSv2 : Script ()
+testCreateLockWithSvRewardsTSv2 = testCreateLockWithSvRewards tsv2Operations
+
+-- | A `create-lock` request with an SV reward coupon percentage locks that share of the sender's SV rewards, and returns the rest as change.
+-- The registry adds the sender's coupons and the mining rounds to mint them with to the choice context.
+testCreateLockWithSvRewards : GovernanceLockOperations i r t -> Script ()
+testCreateLockWithSvRewards ops = do
+  env@TestEnv{..} <- setupTest
+  let dso = instrId.admin
+      specification = fullLockSpecification $ GLK_SuperValidatorRightsOwner "TestSV"
+      weight = 1000
+
+  createSvRewardCoupons dso provider1 alice [weight]
+  rounds <- prepareSvRewardRounds dso
+  -- Lock part of the rewards, above the minimum lock amount, so that the rest is returned as change.
+  let (minted, _) = expectedSvRewardSplit rounds.issuingRound [weight] 1.0
+      percentage = 20000.0 / minted
+      (locked, change) = expectedSvRewardSplit rounds.issuingRound [weight] percentage
+
+  let memo = [(svRewardCouponPercentageMemoKey, show percentage)]
+  (lockCid, changeCids) <- expectSuccess $ ops.governanceLock' (testEnvRegistries env) alice 0.0 specification memo
+  checkSingleSvLock alice lockCid locked
+  [changeCid] <- pure changeCids
+  checkHolding' alice (fromInterfaceContractId @Amulet changeCid) change
+
+  -- The coupon was consumed
+  remainingCoupons <- queryFilter @SvRewardCoupon alice (\c -> c.beneficiary == alice)
+  remainingCoupons === []
+
+  -- The lock is funded only from the coupons: a request with liquid funds is rejected.
+  expectFailureContaining "'transfer.amount' is not equal to 'expected value'"
+    =<< ops.governanceLock' (testEnvRegistries env) alice 10.0 specification memo
+
 -- | All locks with the same key (owner, SV name, full lock) are merged; other locks are left untouched.
 testMintSvRewardsOnlyMergesSameKey : Script ()
 testMintSvRewardsOnlyMergesSameKey = do

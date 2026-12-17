@@ -214,6 +214,10 @@ externalPartyConfigStateContextKey = "external-party-config-state"
 openRoundContextKey : Text
 openRoundContextKey = "open-round"
 
+-- | The key used to embed issuing rounds in the choice context.
+issuingRoundsContextKey : Text
+issuingRoundsContextKey = "issuing-rounds"
+
 featuredAppRightContextKey : Text
 featuredAppRightContextKey = "featured-app-right"
 
@@ -243,6 +247,10 @@ lockContextContextKey = "lock-context"
 -- unlocked.
 expireLockKey : Text
 expireLockKey = "expire-lock"
+
+-- | The key used to embed SV reward coupons in the choice context.
+svRewardCouponsContextKey : Text
+svRewardCouponsContextKey = "sv-reward-coupons"
 
 
 -- Metadata utilities
