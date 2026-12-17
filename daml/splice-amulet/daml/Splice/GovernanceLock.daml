@@ -33,6 +33,7 @@ module Splice.GovernanceLock (
   requireFullLock,
   requireVestingLock,
   governanceLockKind,
+  requireGovernanceLockKindWithinTextLimits,
   governanceLockObservers,
   governanceLockExpiresAt,
   vestingDurationFor,
@@ -95,6 +96,7 @@ import Prelude hiding (forA)
 import DA.Action (foldrA, unless, when)
 import DA.Assert
 import DA.ContractKeys (lookupNByKey)
+import DA.Fail (ActionFailWithStatus)
 import DA.Foldable (foldMap, forA_)
 import DA.List (sortOn)
 import DA.List.Total (head)
@@ -120,6 +122,7 @@ import Splice.ExternalPartyConfigState
 import Splice.Fees (relTimeToDays, relTimeToSeconds)
 import Splice.GovernanceLock.Controllers
 import Splice.Round
+import Splice.TextLimits (maxIdentifierLength, requireMaxLength)
 import Splice.TokenStandard.Utils hiding (require, require', reasonMetaKey)
 import Splice.TokenStandard.Utils.Internal.Conversions (encodeRelTime, encodeTime)
 import Splice.Types
@@ -493,6 +496,7 @@ createMergedGovernanceLock
   -> Text
   -> Update GovernanceLock_DsoMergeResult
 createMergedGovernanceLock forOwner@ForOwner{..} specification amount inputs originalLockCid requestedAt context reason = do
+  requireGovernanceLockKindWithinTextLimits $ governanceLockKind specification
   -- Unlocked holdings sum up to exactly their locked amounts, so any change comes from new inputs
   ([lockedAmulet], changeHolding) <- lockAmulet
     forOwner
@@ -818,6 +822,12 @@ governanceLock_dsoSplitForSubstitutionImpl lockCid lock@GovernanceLock{..} split
 governanceLockKind : GovernanceLockSpecification -> GovernanceLockKind
 governanceLockKind (GLS_FullLock spec) = spec.kind
 governanceLockKind (GLS_VestingLock spec) = spec.kind
+
+requireGovernanceLockKindWithinTextLimits : ActionFailWithStatus m => GovernanceLockKind -> m ()
+requireGovernanceLockKindWithinTextLimits kind = case kind of
+  GLK_FeaturedApp _ -> pure ()
+  GLK_ProvisionalFeaturedApp _ -> pure ()
+  GLK_SuperValidatorRightsOwner svName -> requireMaxLength "svName" maxIdentifierLength svName
 
 governanceLockObservers : GovernanceLockSpecification -> [Party]
 governanceLockObservers spec = case governanceLockKind spec of
