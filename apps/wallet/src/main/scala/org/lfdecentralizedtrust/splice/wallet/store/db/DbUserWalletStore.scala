@@ -11,6 +11,7 @@ import com.daml.ledger.javaapi.data.codegen.json.JsonLfReader
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet as amuletCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.TransferPreapproval
 import org.lfdecentralizedtrust.splice.codegen.java.splice.ans as ansCodegen
+import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as governancelockCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.validatorlicense as validatorCodegen
 import org.lfdecentralizedtrust.splice.codegen.java.splice.round.IssuingMiningRound
 import org.lfdecentralizedtrust.splice.codegen.java.splice.types.Round
@@ -37,6 +38,7 @@ import org.lfdecentralizedtrust.splice.store.{
 import org.lfdecentralizedtrust.splice.util.{
   Contract,
   ContractWithState,
+  GovernanceLockUtil,
   QualifiedName,
   TemplateJsonDecoder,
 }
@@ -270,6 +272,45 @@ class DbUserWalletStore private (
       limit,
       ccValue = sql"rti.issuance * acs.reward_coupon_weight",
     )
+
+  override def lookupGovernanceLockBySpecification(
+      specification: governancelockCodegen.GovernanceLockSpecification
+  )(implicit tc: TraceContext): Future[Option[
+    ContractWithState[
+      governancelockCodegen.GovernanceLock.ContractId,
+      governancelockCodegen.GovernanceLock,
+    ]
+  ]] =
+    waitUntilAcsIngested {
+      val (lockType, lockSubject) = GovernanceLockUtil.specificationTypeAndSubject(specification)
+      val spec = GovernanceLockUtil.governanceLockSpecificationJson(specification)
+      for {
+        row <- storage
+          .querySingle(
+            selectFromAcsTableWithState(
+              WalletTables.acsTableName,
+              acsStoreId,
+              domainMigrationId,
+              governancelockCodegen.GovernanceLock.COMPANION,
+              // The type and subject use the index, but only the specification
+              // also matches the controllers and the vesting period and end time.
+              // jsonb_strip_nulls makes specifications stored by earlier releases, which lack
+              // optional fields added since, equal to the ones with these fields set to null.
+              additionalWhere = (sql"""
+                and governance_lock_type = ${lengthLimited(lockType.storeValue)}
+                and """ ++ WalletTables.HashIndexedColumns.governanceLockSubject.equalTo(
+                lockSubject
+              ) ++
+                sql"""
+                and jsonb_strip_nulls(create_arguments->'specification') = $spec
+              """).toActionBuilder,
+              orderLimit = sql"limit 1",
+            ).headOption,
+            "lookupGovernanceLockBySpecification",
+          )
+          .value
+      } yield row.map(contractWithStateFromRow(governancelockCodegen.GovernanceLock.COMPANION)(_))
+    }
 
   override def listRewardCouponsV2(
       includeUnassigned: Boolean,

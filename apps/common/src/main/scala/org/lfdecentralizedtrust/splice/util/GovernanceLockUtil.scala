@@ -6,10 +6,12 @@ import cats.syntax.either.*
 import cats.syntax.show.*
 import cats.syntax.traverse.*
 import com.digitalasset.canton.topology.PartyId
+import io.circe.Json
 import io.circe.parser.decode
 import io.grpc.Status
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
+import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes
 
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -190,6 +192,16 @@ object GovernanceLockUtil {
 
   def governanceLockTypeAndSubject(lock: gl.GovernanceLock): (StoreTypeAndKind, String) =
     specificationTypeAndSubject(lock.specification)
+
+  /** The JSON of a governance lock specification, as compared against `jsonb_strip_nulls`
+    * of the stored specification.
+    *
+    * Upgrades of the Daml package add optional fields at the end of a record. Releases before an
+    * upgrade store the specification without these fields, later releases store them as `null`.
+    * Removing all fields with a `null` value on both sides makes the two forms equal.
+    */
+  def governanceLockSpecificationJson(specification: gl.GovernanceLockSpecification): Json =
+    AcsJdbcTypes.jsonbStripNulls(AcsJdbcTypes.payloadJsonFromDefinedDataType(specification))
 
   /** Basic parsers for governance lock memos, mirroring the memo parsers defined in
     * `Splice.GovernanceLock.Request`. These parsers do no validation beyond what is needed to

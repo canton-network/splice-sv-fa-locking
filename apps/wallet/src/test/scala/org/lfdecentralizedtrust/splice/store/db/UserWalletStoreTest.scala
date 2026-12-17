@@ -6,6 +6,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   amulet as amuletCodegen,
   amuletrules as amuletRulesCodegen,
   ans as ansCodegen,
+  governancelock as governancelockCodegen,
   round as roundCodegen,
 }
 import org.lfdecentralizedtrust.splice.codegen.java.splice.types.Round
@@ -35,7 +36,7 @@ import org.lfdecentralizedtrust.splice.wallet.store.{
   TxLogEntry,
   UserWalletStore,
 }
-import org.lfdecentralizedtrust.splice.wallet.store.db.DbUserWalletStore
+import org.lfdecentralizedtrust.splice.wallet.store.db.{DbUserWalletStore, WalletTables}
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
 import org.lfdecentralizedtrust.splice.store.{
   HardLimit,
@@ -63,6 +64,7 @@ import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.util.SpliceUtil.damlDecimal
 import org.scalatest.{Assertion, Succeeded}
 import org.scalatestplus.scalacheck.ScalaCheckPropertyChecks.forAll as scForAll
+import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -958,6 +960,82 @@ abstract class UserWalletStoreTest extends TransferInputStoreTest with HasExecut
     }
 
     testGovernanceLockIngestion(user1, dsoParty, user2, () => mkStore(user1))
+
+    "lookupGovernanceLockBySpecification" should {
+      val sv1 = new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+
+      "return only a lock of the end user with exactly the specification" in {
+        val withoutControllers = governanceLock(user1, BigDecimal(10), kind = sv1)
+        val withControllers = governanceLock(
+          user1,
+          BigDecimal(10),
+          kind = sv1,
+          unlockControllers = Some(Seq(Seq(user1, user2))),
+        )
+        val vesting = governanceLock(
+          user1,
+          BigDecimal(10),
+          kind = sv1,
+          vestingEndTime = Some(Instant.now().plusSeconds(3600).truncatedTo(ChronoUnit.MICROS)),
+        )
+        val otherSvName = governanceLock(
+          user1,
+          BigDecimal(10),
+          kind = new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv2"),
+        )
+        // The store of user1 does not ingest the locks of other owners
+        val otherOwner = governanceLock(
+          user2,
+          BigDecimal(10),
+          kind = new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv3"),
+        )
+        for {
+          store <- mkStore(user1)
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(withoutControllers, withControllers, vesting, otherSvName)
+          )(
+            dummyDomain.create(_, createdEventSignatories = Seq(dsoParty, user1))(
+              store.multiDomainAcsStore
+            )
+          )
+          _ <- dummyDomain.create(otherOwner, createdEventSignatories = Seq(dsoParty, user2))(
+            store.multiDomainAcsStore
+          )
+          results <- MonadUtil.sequentialTraverse(
+            Seq(withoutControllers, withControllers, vesting, otherSvName, otherOwner)
+          )(lock => store.lookupGovernanceLockBySpecification(lock.payload.specification))
+          missing <- store.lookupGovernanceLockBySpecification(
+            fullLockSpecification(
+              new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv4")
+            )
+          )
+        } yield {
+          results.map(_.map(_.contract.contractId)) shouldBe Seq(
+            Some(withoutControllers.contractId),
+            Some(withControllers.contractId),
+            Some(vesting.contractId),
+            Some(otherSvName.contractId),
+            None,
+          )
+          missing shouldBe None
+        }
+      }
+
+      "return one lock if several locks have the specification" in {
+        val locks = Seq(10, 20).map(amount => governanceLock(user1, BigDecimal(amount), kind = sv1))
+        for {
+          store <- mkStore(user1)
+          _ <- MonadUtil.sequentialTraverse(locks)(
+            dummyDomain.create(_, createdEventSignatories = Seq(dsoParty, user1))(
+              store.multiDomainAcsStore
+            )
+          )
+          result <- store.lookupGovernanceLockBySpecification(locks(0).payload.specification)
+        } yield {
+          locks.map(_.contractId) should contain(result.value.contract.contractId)
+        }
+      }
+    }
   }
 
   "getOutstandingTransferOffers" in {
@@ -2141,4 +2219,34 @@ class DbUserWalletStoreTest
   override protected def cleanDb(
       storage: DbStorage
   )(implicit traceContext: TraceContext): FutureUnlessShutdown[?] = resetAllAppTables(storage)
+
+  "lookupGovernanceLockBySpecification" should {
+    "find a lock stored without the optional fields in the specification" in {
+      val owner = userParty(1)
+      val lock = governanceLock(owner, BigDecimal(10))
+      for {
+        store <- mkStore(owner)
+        _ <- dummyDomain.create(lock, createdEventSignatories = Seq(dsoParty, owner))(
+          store.multiDomainAcsStore
+        )
+        // Earlier releases stored the specification without these fields, not with `null`
+        updated <- storage
+          .update(
+            sqlu"""
+              update #${WalletTables.acsTableName}
+              set create_arguments = create_arguments #- '{specification,value,controllers}'
+              where contract_id = ${lock.contractId.contractId}
+                and ((create_arguments->'specification'->'value') - 'controllers')
+                  <> (create_arguments->'specification'->'value')
+            """,
+            "removeSpecificationFields",
+          )
+          .failOnShutdownToAbortException("removeSpecificationFields")
+        result <- store.lookupGovernanceLockBySpecification(lock.payload.specification)
+      } yield {
+        updated shouldBe 1
+        result.map(_.contract.contractId) shouldBe Some(lock.contractId)
+      }
+    }
+  }
 }

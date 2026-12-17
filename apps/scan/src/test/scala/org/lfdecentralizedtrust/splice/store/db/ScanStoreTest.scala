@@ -58,7 +58,6 @@ import org.lfdecentralizedtrust.splice.util.*
 
 import io.circe.{Json, yaml}
 import io.grpc.{Status, StatusRuntimeException}
-import io.circe.syntax.*
 import java.nio.file.{Files, Paths}
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -2097,30 +2096,6 @@ class DbScanStoreTest
         // should have the active acs entry
         storeReingest.listVoteRequests().futureValue.toList should contain(activeVoteRequest)
       }
-    }
-  }
-
-  "stripNulls" should {
-    import DbScanStore.stripNulls
-
-    "drop top-level nulls in objects" in {
-      stripNulls(Json.obj("a" := "b", "c" := Json.Null, "d" := 1, "e" := Json.Null)) shouldBe
-        Json.obj("a" := "b", "d" := 1)
-    }
-
-    "drop nested nulls in objects" in {
-      stripNulls(Json.obj("a" := Json.obj("b" := "c", "d" := Json.Null))) shouldBe
-        Json.obj("a" := Json.obj("b" := "c"))
-    }
-
-    "drop nulls in objects within arrays" in {
-      stripNulls(Json.obj("a" := Json.arr(Json.obj("b" := "c", "d" := Json.Null)))) shouldBe
-        Json.obj("a" := Json.arr(Json.obj("b" := "c")))
-    }
-
-    "preserve nulls in arrays" in {
-      val json = Json.obj("a" := Json.arr(Json.Null))
-      stripNulls(json) shouldBe json
     }
   }
 }

@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.scan.store.db
 
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
+import org.lfdecentralizedtrust.splice.util.GovernanceLockUtil
 import com.digitalasset.canton.BaseTest
 import io.circe.Json
 import io.circe.syntax.*
@@ -48,7 +49,7 @@ class FreezeGovernanceLockJsonTest extends AnyWordSpec with BaseTest {
   private val endTime = Instant.parse("2026-10-27T12:34:56.123456Z")
 
   private def fullLock(kind: gl.GovernanceLockKind): Json =
-    DbScanStore.governanceLockSpecificationJson(
+    GovernanceLockUtil.governanceLockSpecificationJson(
       new gl.governancelockspecification.GLS_FullLock(
         new gl.FullLockSpecification(kind, Optional.empty())
       )
@@ -58,7 +59,7 @@ class FreezeGovernanceLockJsonTest extends AnyWordSpec with BaseTest {
       kind: gl.GovernanceLockKind,
       vestingPeriod: RelTime,
   ): Json =
-    DbScanStore.governanceLockSpecificationJson(
+    GovernanceLockUtil.governanceLockSpecificationJson(
       new gl.governancelockspecification.GLS_VestingLock(
         new gl.VestingLockSpecification(kind, vestingPeriod, endTime, Optional.empty())
       )
