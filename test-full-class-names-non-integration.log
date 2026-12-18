@@ -57,7 +57,6 @@ org.lfdecentralizedtrust.splice.scan.store.bulk.backfilling.KvBackfillingProgres
 org.lfdecentralizedtrust.splice.scan.store.db.CheckMetaVersionsTest
 org.lfdecentralizedtrust.splice.scan.store.db.DbDsoRulesStoreTest
 org.lfdecentralizedtrust.splice.scan.store.db.DbVotesStoreTest
-org.lfdecentralizedtrust.splice.scan.store.db.FreezeGovernanceLockJsonTest
 org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.DsoRulesStoreBackfillingTest
 org.lfdecentralizedtrust.splice.scan.store.dsorulesbackfilling.UpdateHistoryDsoRulesSourceTest
 org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadinessTest
