@@ -67,6 +67,7 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
   InitializeAcsAtLatestOffset,
   InitializeAcsAtOffset,
   ResumeAtOffset,
+  UpdateHistoryInitAtLatestOffset,
   UpdateHistoryInitAtLatestPrunedOffset,
 }
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
@@ -1479,7 +1480,9 @@ class DbScanStoreTest
         mockLedgerConnection()
       )
       _ <- initializeResult match {
-        case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset => Future.unit
+        case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset |
+            UpdateHistoryInitAtLatestOffset =>
+          Future.unit
         case InitializeAcsAtLatestOffset =>
           store.multiDomainAcsStore.testIngestionSink.ingestAcs(
             nextOffset(),

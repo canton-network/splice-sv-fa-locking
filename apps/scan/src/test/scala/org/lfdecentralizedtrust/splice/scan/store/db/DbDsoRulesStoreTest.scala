@@ -33,6 +33,7 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
   InitializeAcsAtLatestOffset,
   InitializeAcsAtOffset,
   ResumeAtOffset,
+  UpdateHistoryInitAtLatestOffset,
   UpdateHistoryInitAtLatestPrunedOffset,
 }
 import org.lfdecentralizedtrust.splice.store.db.TxLogQueries.TxLogStoreId
@@ -470,7 +471,9 @@ class DbDsoRulesStoreTest
         mockLedgerConnection()
       )
       _ <- initializeResult match {
-        case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset => Future.unit
+        case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset |
+            UpdateHistoryInitAtLatestOffset =>
+          Future.unit
         case InitializeAcsAtLatestOffset | InitializeAcsAtOffset(_) =>
           scanStore.multiDomainAcsStore.testIngestionSink.ingestAcs(nextOffset(), Seq.empty)
       }
