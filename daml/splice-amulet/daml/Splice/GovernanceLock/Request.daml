@@ -40,7 +40,6 @@ import Splice.GovernanceLock.Substitution
 import Splice.GovernanceLock.Transfer
 import Splice.GovernanceLock.Unlock
 import Splice.GovernanceLock.Withdraw
-import Splice.TextLimits (maxIdentifierLength, requireMaxLength)
 import Splice.TokenStandard.Utils hiding (require, reasonMetaKey)
 import Splice.Util.Memo
 import Splice.Util.Parser
@@ -121,8 +120,12 @@ governanceLock_transferFactoryV1_lockImpl
   -> ExternalPartyConfigState
   -> Update V1.TransferInstructionResult
 governanceLock_transferFactoryV1_lockImpl dso V1.TransferFactory_Transfer{transfer} specification context state = do
+  let funds = TUF_LiquidFunds with
+        amount = transfer.amount
+        holdings = transfer.inputHoldingCids
+
   (lock, lockCid, changeCid) <- governanceLock_lockForGovernance_impl
-    dso transfer.amount transfer.inputHoldingCids specification transfer.sender transfer.requestedAt (reasonFromMeta transfer.meta) context state
+    dso funds specification transfer.sender transfer.requestedAt (reasonFromMeta transfer.meta) context state
 
   -- Sanity check that the output transfer matches the input (excluding some fields which we expect to differ)
   let lockTransfer = (view $ toInterface @V1.TransferInstruction lock).transfer
@@ -422,12 +425,6 @@ parseGovernanceLockRequestTSv1 dso sender receiver config meta = do
     GLR_WithdrawVestingLock{target} -> governanceLockKind target.specification
     GLR_SubstituteLock{target} -> governanceLockKind target.specification
   pure request
-
-requireGovernanceLockKindWithinTextLimits : ActionFailWithStatus m => GovernanceLockKind -> m ()
-requireGovernanceLockKindWithinTextLimits kind = case kind of
-  GLK_FeaturedApp _ -> pure ()
-  GLK_ProvisionalFeaturedApp _ -> pure ()
-  GLK_SuperValidatorRightsOwner svName -> requireMaxLength "svName" maxIdentifierLength svName
 
 targetLockOwnerParser : Parser Memo Party
 targetLockOwnerParser = partyMemoFieldParser targetLockOwnerMemoKey
