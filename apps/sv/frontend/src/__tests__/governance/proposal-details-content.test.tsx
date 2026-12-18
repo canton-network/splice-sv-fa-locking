@@ -30,7 +30,7 @@ import {
   activeSynchronizerRegistrationPayload,
   svPartyId,
 } from '../mocks/constants';
-import { Wrapper } from '../helpers';
+import { testQueryClient, Wrapper } from '../helpers';
 import {
   EFFECTIVE_AT_LABEL,
   PROPOSAL_CREATED_LABEL,
@@ -390,6 +390,101 @@ describe('Proposal Details Content', () => {
 
     const rightContractIdValue = screen.getByTestId('proposal-details-unfeature-app-value');
     expect(rightContractIdValue.textContent).toMatch(/rightContractId/);
+  });
+
+  const renderUnfeatureDetails = (proposalDetails: ProposalDetails) =>
+    render(
+      <Wrapper>
+        <ProposalDetailsContent
+          currentSvPartyId={voteRequest.votingInformation.requester}
+          contractId={voteRequest.contractId}
+          proposalDetails={proposalDetails}
+          votingInformation={voteRequest.votingInformation}
+          votes={voteRequest.votes}
+        />
+      </Wrapper>
+    );
+
+  const unfeatureInstructionDetails = (provider: string) =>
+    ({
+      actionName: 'Unfeature Application',
+      action: 'SRARC_CreateRevokeFeaturedAppRightInstruction',
+      proposal: { provider },
+    }) as ProposalDetails;
+
+  const unfeatureByContractIdDetails = (rightContractId: string) =>
+    ({
+      actionName: 'Unfeature Application',
+      action: 'SRARC_RevokeFeaturedAppRight',
+      proposal: { rightContractId },
+    }) as ProposalDetails;
+
+  test('renders unfeature-instruction proposal details', async () => {
+    renderUnfeatureDetails(unfeatureInstructionDetails('a-party-id::1014912492'));
+
+    expect(screen.getByTestId('proposal-details-action-value').textContent).toMatch(
+      /Unfeature Application/
+    );
+    expect(
+      screen.getByTestId('proposal-details-unfeature-instruction-section')
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('proposal-details-unfeature-instruction-label').textContent).toMatch(
+      /Provider Party ID/
+    );
+    expect(screen.getByTestId('proposal-details-unfeature-instruction-value').textContent).toMatch(
+      /a-party-id::1014912492/
+    );
+
+    expect(
+      (await screen.findByTestId('proposal-details-unfeature-right-status-value')).textContent
+    ).toBe('Exists');
+    expect(screen.getByTestId('proposal-details-unfeature-right-status-label').textContent).toMatch(
+      /Featured Application Right/
+    );
+    expect(screen.queryByTestId('proposal-details-unfeature-app-label')).not.toBeInTheDocument();
+  });
+
+  test('shows that the provider has no featured app right', async () => {
+    renderUnfeatureDetails(unfeatureInstructionDetails('no-rights-party::1014912492'));
+
+    expect(
+      (await screen.findByTestId('proposal-details-unfeature-right-status-value')).textContent
+    ).toBe('Does not exist');
+  });
+
+  test('shows whether the right of a contract-id unfeature vote still exists', async () => {
+    renderUnfeatureDetails(unfeatureByContractIdDetails('rightCid123'));
+    expect(
+      (await screen.findByTestId('proposal-details-unfeature-right-status-value')).textContent
+    ).toBe('Exists');
+  });
+
+  test('shows that the right of a contract-id unfeature vote no longer exists', async () => {
+    renderUnfeatureDetails(unfeatureByContractIdDetails('archivedCid'));
+    expect(
+      (await screen.findByTestId('proposal-details-unfeature-right-status-value')).textContent
+    ).toBe('Does not exist');
+  });
+
+  test('omits the right status when the lookup fails', async () => {
+    server.use(
+      http.get(`${svUrl}/v0/admin/sv/featured-app-rights/by-provider/:providerPartyId`, () =>
+        HttpResponse.json({ error: 'Service Unavailable' }, { status: 503 })
+      )
+    );
+    const provider = 'a-party-id::1014912492';
+    renderUnfeatureDetails(unfeatureInstructionDetails(provider));
+
+    expect(screen.getByTestId('proposal-details-unfeature-instruction-value')).toBeInTheDocument();
+    // The row is absent while the lookup loads too: wait until it has failed.
+    await waitFor(() => {
+      expect(testQueryClient.getQueryState(['featuredAppRightsOfProvider', provider])?.status).toBe(
+        'error'
+      );
+    });
+    expect(
+      screen.queryByTestId('proposal-details-unfeature-right-status-value')
+    ).not.toBeInTheDocument();
   });
 
   test('should render update featured app proposal details', async () => {

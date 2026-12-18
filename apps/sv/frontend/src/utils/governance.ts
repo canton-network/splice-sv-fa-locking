@@ -59,6 +59,7 @@ export const actionTagToTitle = (amuletName: string): Record<SupportedActionTag,
   SRARC_GrantFeaturedAppRight: 'Feature Application',
   SRARC_OffboardSv: 'Offboard Member',
   SRARC_RevokeFeaturedAppRight: 'Unfeature Application',
+  SRARC_CreateRevokeFeaturedAppRightInstruction: 'Unfeature Application',
   SRARC_CreateUnallocatedUnclaimedActivityRecord: 'Create Unclaimed Activity Record',
   SRARC_CreateUnclaimedRewardsBurnInstruction: 'Burn Unclaimed Rewards',
   SRARC_SetConfig: 'Set Decentralized Synchronizer Operations (DSO) Rules Configuration',
@@ -247,6 +248,8 @@ export function buildProposal(action: ActionRequiringConfirmation, dsoInfo?: Dso
         );
       case 'SRARC_RevokeFeaturedAppRight':
         return createRevokeFeatureAppProposal(dsoAction.value.rightCid);
+      case 'SRARC_CreateRevokeFeaturedAppRightInstruction':
+        return { provider: dsoAction.value.provider };
       case 'SRARC_UpdateFeaturedAppRight':
         return createUpdateFeatureAppProposal(
           dsoAction.value.rightCid,

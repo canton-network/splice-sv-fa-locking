@@ -422,6 +422,7 @@ class HttpSvOperatorHandler(
             case None => Optional.empty()
           },
           dsoStoreWithIngestion,
+          packageVersionSupport,
           retryProvider,
           logger,
         )

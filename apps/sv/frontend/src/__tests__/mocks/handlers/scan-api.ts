@@ -25,7 +25,11 @@ export const buildScanMock = (scanUrl: string): HttpHandler[] => [
   dsoInfoHandler(scanUrl),
 
   http.get(`${scanUrl}/v0/feature-support`, () => {
-    return HttpResponse.json<FeatureSupportResponse>({});
+    return HttpResponse.json<FeatureSupportResponse>({
+      // TODO(canton-network/splice-sv-fa-locking#321): remove **IF** the field
+      // is dropped.
+      revoke_featured_app_right_instruction: 'supported',
+    });
   }),
 
   http.get(`${scanUrl}/v1/vote-requests`, () => {

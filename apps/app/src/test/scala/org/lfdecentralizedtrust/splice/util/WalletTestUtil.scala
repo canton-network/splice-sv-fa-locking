@@ -922,6 +922,20 @@ trait WalletTestUtil extends TestCommon with AnsTestUtil {
     )
   }
 
+  // The SV app rejects a vote on the provider's featured app right until its
+  // DSO store has ingested the right, which can happen after Scan has it.
+  protected def waitForSvToIngestFeaturedAppRight(
+      sv: SvAppBackendReference,
+      provider: PartyId,
+  ): Unit =
+    clue(s"${sv.name}'s DSO store has ingested $provider's right") {
+      eventually() {
+        sv.appState.dsoStore
+          .lookupFeaturedAppRight(provider)
+          .futureValue shouldBe defined
+      }
+    }
+
   protected def cancelFeaturedAppRight(wallet: WalletAppClientReference)(implicit
       env: SpliceTestConsoleEnvironment
   ) = {
