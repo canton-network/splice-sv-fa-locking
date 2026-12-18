@@ -396,7 +396,7 @@ describe('Grant Featured App Form', () => {
 
   test('ignores a change of the revoke right instruction flag', async () => {
     forgetFeatureSupport();
-    mockRevokeInstructionSupport(false);
+    await mockRevokeInstructionSupport(false);
     const user = userEvent.setup();
     render(
       <Wrapper>
@@ -411,8 +411,7 @@ describe('Grant Featured App Form', () => {
     const summaryInput = screen.getByTestId('grant-featured-app-summary');
     await user.type(summaryInput, 'Summary of the proposal');
 
-    mockRevokeInstructionSupport(true);
-    // The test query client polls every 500 ms.
+    await mockRevokeInstructionSupport(true);
     await waitFor(() => {
       expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
         revokeFeaturedAppRightInstruction: true,
@@ -455,8 +454,9 @@ describe('Grant Featured App Form', () => {
 });
 
 // An undefined flag answers 'unknown', as the backend does when it cannot
-// determine it.
-const mockRevokeInstructionSupport = (supported: boolean | undefined) =>
+// determine it. Refetches a loaded flag, so that the form has the new one
+// once this resolves rather than after the next poll.
+const mockRevokeInstructionSupport = async (supported: boolean | undefined) => {
   server.use(
     http.get(`${svUrl}/v0/admin/feature-support`, () =>
       HttpResponse.json({
@@ -465,13 +465,15 @@ const mockRevokeInstructionSupport = (supported: boolean | undefined) =>
       })
     )
   );
+  await testQueryClient.invalidateQueries({ queryKey: ['featureSupport'] });
+};
 
 // The test query client outlives each test; drop the feature support an
 // earlier test cached, so that each test sees its own.
 const forgetFeatureSupport = () => testQueryClient.removeQueries({ queryKey: ['featureSupport'] });
 
-// Waits until a poll has loaded feature support without the revoke right
-// instruction flag. The test query client polls every 500 ms.
+// Waits until feature support without the revoke right instruction flag has
+// loaded.
 const waitForUnknownFlag = () =>
   waitFor(() => {
     const data = testQueryClient.getQueryData<{
@@ -492,9 +494,9 @@ const renderRevokeForm = async () => {
 };
 
 describe('Revoke Featured App Form, revoke right instruction flag off (legacy)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     forgetFeatureSupport();
-    mockRevokeInstructionSupport(false);
+    await mockRevokeInstructionSupport(false);
   });
 
   const fillOutRevokeForm = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -777,9 +779,8 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
     await renderRevokeForm();
     await user.type(screen.getByTestId('revoke-featured-app-summary'), 'Summary of the proposal');
 
-    mockRevokeInstructionSupport(true);
+    await mockRevokeInstructionSupport(true);
 
-    // The test query client polls every 500 ms.
     expect(await screen.findByTestId('revoke-featured-app-type-changed')).toHaveTextContent(
       'Unfeature votes can now name just the provider'
     );
@@ -823,7 +824,7 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
     await renderRevokeForm();
     await user.type(screen.getByTestId('revoke-featured-app-summary'), 'Summary of the proposal');
 
-    mockRevokeInstructionSupport(undefined);
+    await mockRevokeInstructionSupport(undefined);
     await waitForUnknownFlag();
 
     expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
@@ -834,7 +835,7 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
     );
 
     // Once the flag is known again and unchanged, nothing asks to start over.
-    mockRevokeInstructionSupport(false);
+    await mockRevokeInstructionSupport(false);
     await waitFor(() => {
       expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
         revokeFeaturedAppRightInstruction: false,
@@ -976,9 +977,8 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     await user.click(submitButton); // review proposal
     expect(screen.getByText(PROPOSAL_REVIEW_TITLE)).toBeInTheDocument();
 
-    mockRevokeInstructionSupport(false);
+    await mockRevokeInstructionSupport(false);
 
-    // The test query client polls every 500 ms.
     expect(await screen.findByTestId('revoke-featured-app-type-changed')).toHaveTextContent(
       'Unfeature votes must name a featured application contract ID again'
     );
@@ -1018,8 +1018,7 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     await user.click(submitButton); // review proposal
     await user.click(submitButton); // submit proposal
 
-    mockRevokeInstructionSupport(false);
-    // The test query client polls every 500 ms.
+    await mockRevokeInstructionSupport(false);
     await waitFor(() => {
       expect(testQueryClient.getQueryData(['featureSupport'])).toEqual({
         revokeFeaturedAppRightInstruction: false,
@@ -1093,7 +1092,7 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
   });
 
   test('keeps loading while the revoke right instruction flag is unknown', async () => {
-    mockRevokeInstructionSupport(undefined);
+    await mockRevokeInstructionSupport(undefined);
     render(
       <Wrapper>
         <GrantRevokeFeaturedAppForm selectedAction="SRARC_RevokeFeaturedAppRight" />
@@ -1105,7 +1104,7 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     expect(screen.queryByTestId('revoke-featured-app-partyId')).not.toBeInTheDocument();
     expect(screen.getByTestId('submit-button')).toBeDisabled();
 
-    mockRevokeInstructionSupport(true);
+    await mockRevokeInstructionSupport(true);
     await waitForProviderOnlyForm();
     expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
     expect(screen.queryByTestId('revoke-featured-app-type-changed')).not.toBeInTheDocument();
@@ -1116,7 +1115,7 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     await renderProviderOnlyForm();
     await user.type(screen.getByTestId('revoke-featured-app-summary'), 'Summary of the proposal');
 
-    mockRevokeInstructionSupport(undefined);
+    await mockRevokeInstructionSupport(undefined);
     await waitForUnknownFlag();
 
     expect(screen.queryByTestId('loading-spinner')).not.toBeInTheDocument();
