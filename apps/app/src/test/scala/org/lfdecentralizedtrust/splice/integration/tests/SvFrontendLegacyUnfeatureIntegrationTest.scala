@@ -11,6 +11,8 @@ import org.openqa.selenium.By
 
 // Until splice-dso-governance 0.1.33 is vetted, the SV UI keeps creating
 // unfeature votes that name the right's contract id.
+// TODO(canton-network/splice-sv-fa-locking#321): delete this suite together
+// with the contract-id unfeature vote.
 @org.lfdecentralizedtrust.splice.util.scalatesttags.NoDamlCompatibilityCheck
 class SvFrontendLegacyUnfeatureIntegrationTest
     extends FrontendIntegrationTest("sv1")
