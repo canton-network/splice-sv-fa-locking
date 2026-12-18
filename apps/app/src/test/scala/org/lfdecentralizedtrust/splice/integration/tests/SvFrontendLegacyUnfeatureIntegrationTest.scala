@@ -11,6 +11,7 @@ import org.openqa.selenium.By
 
 // Until splice-dso-governance 0.1.33 is vetted, the SV UI keeps creating
 // unfeature votes that name the right's contract id.
+@org.lfdecentralizedtrust.splice.util.scalatesttags.NoDamlCompatibilityCheck
 class SvFrontendLegacyUnfeatureIntegrationTest
     extends FrontendIntegrationTest("sv1")
     with FrontendLoginUtil
@@ -21,10 +22,16 @@ class SvFrontendLegacyUnfeatureIntegrationTest
     EnvironmentDefinition
       .simpleTopology1Sv(this.getClass.getSimpleName)
       .addConfigTransforms((_, config) =>
+        // splice-dso-governance 0.1.32 with the package versions it depends on.
         ConfigTransforms.updateAllSvAppFoundDsoConfigs_(c =>
           c.copy(initialPackageConfig =
-            c.initialPackageConfig.copy(dsoGovernanceVersion =
-              DarResources.dsoGovernance_0_1_32.metadata.version.toString
+            c.initialPackageConfig.copy(
+              amuletVersion = DarResources.amulet_0_1_26.metadata.version.toString,
+              amuletNameServiceVersion =
+                DarResources.amuletNameService_0_1_27.metadata.version.toString,
+              dsoGovernanceVersion = DarResources.dsoGovernance_0_1_32.metadata.version.toString,
+              walletVersion = DarResources.wallet_0_1_27.metadata.version.toString,
+              walletPaymentsVersion = DarResources.walletPayments_0_1_26.metadata.version.toString,
             )
           )
         )(config)
