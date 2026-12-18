@@ -55,7 +55,7 @@ describe('useFeatureSupport', () => {
     });
   });
 
-  test('treats a flag missing from an older Scan as off', async () => {
+  test('treats a missing flag as off', async () => {
     server.use(http.get(`${svUrl}/v0/admin/feature-support`, () => HttpResponse.json({})));
 
     const { result } = renderHook(() => useFeatureSupport(), { wrapper: Wrapper });
