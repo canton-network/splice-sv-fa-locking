@@ -21,9 +21,9 @@ class HttpFeatureSupportHandlerTest extends AsyncWordSpec with BaseTest {
   private val dsoParty = PartyId.tryFromProtoPrimitive("dso::1220dso")
 
   private def handler(
-      featuredAppUnderlockSupport: Future[FeatureSupport]
+      featuredAppUnderlockSupport: Future[FeatureSupport],
+      support: PackageVersionSupport = mock[PackageVersionSupport],
   ): HttpFeatureSupportHandler = {
-    val support = mock[PackageVersionSupport]
     when(
       support.supportsFeaturedAppUnderlock(
         any[Seq[PartyId]],
@@ -72,6 +72,33 @@ class HttpFeatureSupportHandlerTest extends AsyncWordSpec with BaseTest {
           NoReportingTracerProvider.tracer,
         )
         .map(_.revokeFeaturedAppRightInstruction shouldBe RevokeFeaturedAppRightInstruction.Unknown)
+    }
+
+    "look the flag up once for requests within the cache interval" in {
+      val support = mock[PackageVersionSupport]
+      val cachingHandler = handler(
+        Future.successful(FeatureSupport(supported = true, Seq.empty)),
+        support,
+      )
+      def read() =
+        cachingHandler.readFeatureSupport(dsoParty)(
+          executionContext,
+          traceContext,
+          NoReportingTracerProvider.tracer,
+        )
+      for {
+        first <- read()
+        second <- read()
+      } yield {
+        first.revokeFeaturedAppRightInstruction shouldBe
+          RevokeFeaturedAppRightInstruction.Supported
+        second shouldBe first
+        verify(support, times(1)).supportsFeaturedAppUnderlock(
+          any[Seq[PartyId]],
+          any[CantonTimestamp],
+        )(any[TraceContext])
+        succeed
+      }
     }
   }
 }

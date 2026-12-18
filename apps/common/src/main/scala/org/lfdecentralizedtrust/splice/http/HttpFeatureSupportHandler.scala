@@ -6,11 +6,13 @@ import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.{Spanning, TraceContext}
+import com.github.blemale.scaffeine.{Cache, Scaffeine}
 import io.opentelemetry.api.trace.Tracer
 import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport
 import org.lfdecentralizedtrust.splice.http.v0.definitions.FeatureSupportResponse
 import org.lfdecentralizedtrust.splice.http.v0.definitions.FeatureSupportResponse.RevokeFeaturedAppRightInstruction
 
+import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.control.NonFatal
 
@@ -20,13 +22,33 @@ trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
   protected val workflowId: String
   protected implicit val tracer: Tracer
 
+  // UIs poll this endpoint, and Scan serves it without authentication.
+  // Serving each response for a while bounds the participant lookups to one
+  // per interval, however many clients poll. An unknown response is served
+  // as long, which also spaces out the lookups while the participant is
+  // unavailable. An app serves a single DSO party.
+  private val featureSupportCache: Cache[PartyId, Future[FeatureSupportResponse]] =
+    Scaffeine()
+      .expireAfterWrite(HttpFeatureSupportHandler.featureSupportCacheTtl)
+      .maximumSize(1)
+      .build()
+
   def readFeatureSupport(
       dsoParty: PartyId
   )(implicit
       ec: ExecutionContext,
       tc: TraceContext,
       tracer: Tracer,
-  ): Future[FeatureSupportResponse] = {
+  ): Future[FeatureSupportResponse] =
+    featureSupportCache.get(dsoParty, lookupFeatureSupport(_))
+
+  private def lookupFeatureSupport(
+      dsoParty: PartyId
+  )(implicit
+      ec: ExecutionContext,
+      tc: TraceContext,
+      tracer: Tracer,
+  ): Future[FeatureSupportResponse] =
     withSpan(s"$workflowId.featureSupport") { implicit tc => _ =>
       packageVersionSupport
         .supportsFeaturedAppUnderlock(Seq(dsoParty), CantonTimestamp.now())
@@ -51,6 +73,8 @@ trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
           )
         }
     }
+}
 
-  }
+object HttpFeatureSupportHandler {
+  val featureSupportCacheTtl: FiniteDuration = 5.seconds
 }
