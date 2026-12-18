@@ -1,6 +1,7 @@
 package org.lfdecentralizedtrust.splice.integration.tests
 
 import com.digitalasset.canton.topology.PartyId
+import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_RevokeFeaturedAppRight
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
@@ -41,6 +42,19 @@ class SvFrontendLegacyUnfeatureIntegrationTest
 
   "The SV UI" should {
     "create a contract-id unfeature vote while 0.1.33 is not vetted" in { implicit env =>
+      // sv1's participant can still vet 0.1.33 from an earlier suite until
+      // sv1's package vetting trigger unvets it.
+      clue("sv1 doesn't vet splice-dso-governance 0.1.33") {
+        eventually() {
+          sv1Backend.participantClient.topology.vetted_packages
+            .list(
+              Some(TopologyStoreId.Synchronizer(decentralizedSynchronizerId)),
+              filterParticipant = sv1Backend.participantClient.id.filterString,
+            )
+            .flatMap(_.item.packages.map(_.packageId)) should not contain
+            DarResources.dsoGovernance_0_1_33.packageId
+        }
+      }
       onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       grantFeaturedAppRight(aliceWalletClient)
       val provider = aliceWalletClient.userStatus().party
