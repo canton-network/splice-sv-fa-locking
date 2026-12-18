@@ -35,6 +35,14 @@ class SvFrontendLegacyUnfeatureIntegrationTest
       onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       grantFeaturedAppRight(aliceWalletClient)
       val provider = aliceWalletClient.userStatus().party
+      // sv1 rejects the vote while its DSO store lacks the right.
+      clue("sv1's DSO store has ingested alice's featured app right") {
+        eventually() {
+          sv1Backend.appState.dsoStore
+            .lookupFeaturedAppRight(PartyId.tryFromProtoPrimitive(provider))
+            .futureValue shouldBe defined
+        }
+      }
       val rightCid = sv1ScanBackend
         .lookupFeaturedAppRight(PartyId.tryFromProtoPrimitive(provider))
         .value
