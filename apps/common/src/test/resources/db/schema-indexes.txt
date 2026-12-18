@@ -119,6 +119,7 @@ external_party_wallet_acs_store
   external_party_wallet_acs_sid_mid_pn_tid_exp (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, contract_expires_at bigint) where contract_expires_at IS NOT NULL
   unique external_party_wallet_acs_sto_store_id_migration_id_contrac_idx (store_id integer, migration_id bigint, contract_id text)
   primary key external_party_wallet_acs_store_pkey (event_number bigint)
+  external_party_wallet_acs_store_sid_mid_glt_glsh (store_id integer, migration_id bigint, governance_lock_type text, splice_text_hash(governance_lock_subject) uuid) where governance_lock_type IS NOT NULL
   external_party_wallet_acs_store_sid_mid_pn_tid_en (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, event_number bigint)
   external_party_wallet_acs_store_sid_mid_pn_tid_rcr (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, reward_coupon_round bigint) where reward_coupon_round IS NOT NULL
 
@@ -307,6 +308,7 @@ user_wallet_acs_interface_views
 
 user_wallet_acs_store
   primary key user_wallet_acs_store_pkey (event_number bigint)
+  user_wallet_acs_store_sid_mid_glt_glsh (store_id integer, migration_id bigint, governance_lock_type text, splice_text_hash(governance_lock_subject) uuid) where governance_lock_type IS NOT NULL
   user_wallet_acs_store_sid_mid_pn_tid_en (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, event_number bigint)
   user_wallet_acs_store_sid_mid_pn_tid_exp (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, contract_expires_at bigint) where contract_expires_at IS NOT NULL
   user_wallet_acs_store_sid_mid_pn_tid_rcr (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, reward_coupon_round bigint) where reward_coupon_round IS NOT NULL

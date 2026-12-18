@@ -332,6 +332,18 @@ trait UserWalletStore extends TxLogAppStore[TxLogEntry] with TransferInputStore 
     )
   ]]
 
+  /** Returns a governance lock of the end user with the given specification, if there is one.
+    * Locks with the same specification have the same key, so the Daml code merges them.
+    */
+  def lookupGovernanceLockBySpecification(
+      specification: splice.governancelock.GovernanceLockSpecification
+  )(implicit tc: TraceContext): Future[Option[
+    ContractWithState[
+      splice.governancelock.GovernanceLock.ContractId,
+      splice.governancelock.GovernanceLock,
+    ]
+  ]]
+
   /** Returns the list of unclaimed activity record. */
   def listUnclaimedActivityRecords(
       limit: Limit = defaultLimit

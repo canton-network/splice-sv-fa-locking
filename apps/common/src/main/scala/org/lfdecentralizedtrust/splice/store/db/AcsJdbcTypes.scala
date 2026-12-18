@@ -415,6 +415,19 @@ object AcsJdbcTypes {
     ).fold(throw _, identity)
   }
 
+  /** Same as Postgres' `jsonb_strip_nulls`: removes the fields with a `null` value from all
+    * objects, recursively, but keeps `null` elements of arrays.
+    */
+  def jsonbStripNulls(json: Json): Json =
+    json.arrayOrObject(
+      json,
+      array => Json.fromValues(array.map(jsonbStripNulls)),
+      obj =>
+        Json.fromJsonObject(
+          obj.filter { case (_, value) => !value.isNull }.mapValues(jsonbStripNulls)
+        ),
+    )
+
   /** Wrapper for Member with Splice's historical SetParameter implementation.
     * If the wrong implicit is picked (i.e., the one from Canton fork),
     * then the wrong data is inserted into the database.

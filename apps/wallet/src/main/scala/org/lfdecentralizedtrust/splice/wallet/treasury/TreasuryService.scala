@@ -534,6 +534,9 @@ class TreasuryService(
 
       case _: amuletoperation.CO_TransferPreapprovalSend => Future.unit
 
+      case op: amuletoperation.CO_MintSvRewardsIntoLock =>
+        checkMintSvRewardsIntoLock(op, userStore, scanConnection)
+
       case op => throw new NotImplementedError(show"Unexpected amulet operation: $op")
     }
 
@@ -1626,4 +1629,91 @@ object TreasuryService {
       java.util.Optional.empty(),
       "",
     )
+
+  /** Checks that a [[amuletoperation.CO_MintSvRewardsIntoLock]] operation can still succeed.
+    * Fails with INVALID_ARGUMENT for arguments that the Daml code always rejects, and with NOT_FOUND
+    * if a referenced contract is archived or no lock with the specification exists.
+    *
+    * The ExternalPartyConfigState in the choice context is not checked: the wallet cannot see it,
+    * and scan keeps each state active for two ticks, so it rarely expires while the operation is
+    * queued.
+    */
+  private[splice] def checkMintSvRewardsIntoLock(
+      op: amuletoperation.CO_MintSvRewardsIntoLock,
+      userStore: UserWalletStore,
+      scanConnection: BftScanConnection,
+  )(implicit ec: ExecutionContext, mat: Materializer, tc: TraceContext): Future[Unit] = {
+    def failIf(status: Status)(condition: Boolean, description: String): Future[Unit] =
+      if (condition) Future.failed(status.withDescription(description).asRuntimeException())
+      else Future.unit
+
+    val invalidArgumentIf = failIf(Status.INVALID_ARGUMENT)
+    val notFoundIf = failIf(Status.NOT_FOUND)
+    val svRewardCouponPercentage = BigDecimal(op.topUpArgs.svRewardCouponPercentage)
+
+    for {
+      _ <- invalidArgumentIf(
+        op.specification.kind match {
+          case _: splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner => false
+          case _ => true
+        },
+        s"Lock kind is not an SV lock: ${op.specification.kind}",
+      )
+      _ <- invalidArgumentIf(
+        svRewardCouponPercentage <= 0 || svRewardCouponPercentage > 1,
+        "svRewardCouponPercentage must be in (0, 1]",
+      )
+      svRewardCoupons = op.topUpArgs.svRewardCoupons.asScala.toSeq
+      _ <- invalidArgumentIf(svRewardCoupons.isEmpty, "SvRewardCoupons is empty")
+      _ <- invalidArgumentIf(
+        svRewardCoupons.distinct.size != svRewardCoupons.size,
+        "SvRewardCoupons contains duplicates",
+      )
+      activeSvRewardCoupons <- userStore.multiDomainAcsStore.lookupContractsById(
+        amuletCodegen.SvRewardCoupon.COMPANION
+      )(svRewardCoupons)
+      _ <- notFoundIf(
+        activeSvRewardCoupons.size != svRewardCoupons.size,
+        "SvRewardCoupons not found",
+      )
+      // The Daml code looks up the issuing round of each coupon in `issuingMiningRounds`
+      _ <- invalidArgumentIf(
+        activeSvRewardCoupons.exists(c =>
+          !op.topUpArgs.issuingMiningRounds.containsKey(c.payload.round)
+        ),
+        "IssuingMiningRounds does not contain the round of every SvRewardCoupon",
+      )
+      // The round contract ids are fixed when the operation is enqueued, so the rounds may have
+      // been archived while the operation was queued
+      (openRounds, issuingRounds) <- scanConnection.getOpenAndIssuingMiningRounds()
+      activeOpenRoundCids = openRounds.view.map(_.contractId.contractId).toSet
+      activeIssuingRounds = issuingRounds.view
+        .map(r => r.contractId.contractId -> r.payload.round)
+        .toMap
+      referencedIssuingRounds = op.topUpArgs.issuingMiningRounds.asScala.toSeq
+      _ <- notFoundIf(
+        !activeOpenRoundCids.contains(op.topUpArgs.openMiningRound.contractId) ||
+          referencedIssuingRounds.exists { case (_, cid) =>
+            !activeIssuingRounds.contains(cid.contractId)
+          },
+        "OpenMiningRound or IssuingMiningRounds not found",
+      )
+      // The Daml code fetches each issuing round for the round of its key
+      _ <- invalidArgumentIf(
+        referencedIssuingRounds.exists { case (round, cid) =>
+          !activeIssuingRounds.get(cid.contractId).contains(round)
+        },
+        "IssuingMiningRounds contains an issuing round under the key of another round",
+      )
+      // The operation sets `requireExistingLock = True`, so the Daml code rejects it and the
+      // entire batch if no lock exists with the given specification
+      lock <- userStore.lookupGovernanceLockBySpecification(
+        new splice.governancelock.governancelockspecification.GLS_FullLock(op.specification)
+      )
+      _ <- notFoundIf(
+        lock.isEmpty,
+        s"No governance lock with the specification ${op.specification} found",
+      )
+    } yield ()
+  }
 }

@@ -11,6 +11,7 @@ import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import io.circe.Json
+import io.circe.syntax.*
 import org.scalatest.Assertion
 import org.scalatest.wordspec.AsyncWordSpec
 import slick.jdbc.{GetResult, JdbcProfile, PostgresProfile, SetParameter}
@@ -200,6 +201,31 @@ class AcsJdbcTypesTest
     "Array[Long]" in {
       val value = Array[Long](1, 2, 3)
       writeAndRead(value, "bigint[] not null")
+    }
+
+    "jsonbStripNulls" should {
+      "drop top-level nulls in objects" in {
+        AcsJdbcTypes.jsonbStripNulls(
+          Json.obj("a" := "b", "c" := Json.Null, "d" := 1, "e" := Json.Null)
+        ) shouldBe Json.obj("a" := "b", "d" := 1)
+      }
+
+      "drop nested nulls in objects" in {
+        AcsJdbcTypes.jsonbStripNulls(
+          Json.obj("a" := Json.obj("b" := "c", "d" := Json.Null))
+        ) shouldBe Json.obj("a" := Json.obj("b" := "c"))
+      }
+
+      "drop nulls in objects within arrays" in {
+        AcsJdbcTypes.jsonbStripNulls(
+          Json.obj("a" := Json.arr(Json.obj("b" := "c", "d" := Json.Null)))
+        ) shouldBe Json.obj("a" := Json.arr(Json.obj("b" := "c")))
+      }
+
+      "preserve nulls in arrays" in {
+        val json = Json.obj("a" := Json.arr(Json.Null))
+        AcsJdbcTypes.jsonbStripNulls(json) shouldBe json
+      }
     }
   }
 

@@ -28,6 +28,10 @@ object WalletTables extends AcsTables {
   /** Index columns holding free text, which are indexed by a hash of their value. */
   object HashIndexedColumns {
     val trackingId: HashIndexedTextColumn = HashIndexedTextColumn("tracking_id")
+
+    val governanceLockSubject: HashIndexedTextColumn = HashIndexedTextColumn(
+      "governance_lock_subject"
+    )
   }
 
   case class UserWalletAcsStoreRowData(

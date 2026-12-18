@@ -3,6 +3,7 @@ package org.lfdecentralizedtrust.splice.util
 import cats.data.NonEmptyList
 import com.digitalasset.canton.BaseTest
 import com.digitalasset.canton.topology.PartyId
+import io.circe.Json
 import io.circe.syntax.*
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.LockedAmulet
@@ -59,11 +60,13 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
   private def vestingSpec(
       kind: gl.GovernanceLockKind,
       vestingControllers: Option[Seq[Seq[String]]],
+      vestingPeriod: RelTime = new RelTime(1_000_000),
+      vestingEndTime: Instant = Instant.EPOCH,
   ): gl.VestingLockSpecification =
     new gl.VestingLockSpecification(
       kind,
-      new RelTime(1_000_000),
-      Instant.EPOCH,
+      vestingPeriod,
+      vestingEndTime,
       controllers(vestingControllers),
     )
 
@@ -73,9 +76,13 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       unlockControllers: Option[Seq[Seq[String]]],
       substitutionControllers: Option[Seq[Seq[String]]],
       vestingControllers: Option[Seq[Seq[String]]],
+      vestingPeriod: RelTime = new RelTime(1_000_000),
+      vestingEndTime: Instant = Instant.EPOCH,
   ): gl.GovernanceLockSpecification =
     if (vesting)
-      new gl.governancelockspecification.GLS_VestingLock(vestingSpec(kind, vestingControllers))
+      new gl.governancelockspecification.GLS_VestingLock(
+        vestingSpec(kind, vestingControllers, vestingPeriod, vestingEndTime)
+      )
     else
       new gl.governancelockspecification.GLS_FullLock(
         fullSpec(kind, unlockControllers, substitutionControllers, vestingControllers)
@@ -384,6 +391,127 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
         }
       }
     }
+  }
+
+  // ATTENTION: if any tests here fail, make sure that `DbScanStore.listGovernanceLocksByKey` and
+  // `UserWalletStore.lookupGovernanceLockBySpecification` still find locks stored by earlier
+  // releases before you update the expected strings.
+  //
+  // These queries look up governance locks by comparing the stored
+  // `create_arguments->'specification'` with the JSON of a `GovernanceLockSpecification`,
+  // using jsonb equality. The stored value was written by the release that ingested the lock, so
+  // if the JSON of a specification changes between releases, the lookups stop finding older locks.
+  //
+  // This test pins the current JSON of every kind of specification, as a tripwire for such changes.
+  //
+  // Both sides of the comparison drop the fields with a `null` value, so a new optional field does
+  // not break the lookup: earlier releases stored values without the field, later releases store
+  // it as `"field": null`. A rename of a field or constructor, or a change of the encoding, still breaks it.
+  "governanceLockSpecificationJson" should {
+    def pinnedFullSpec(kind: gl.GovernanceLockKind) = spec(kind, false, None, None, None)
+
+    def pinnedVestingSpec(kind: gl.GovernanceLockKind, vestingPeriod: RelTime) =
+      spec(
+        kind,
+        true,
+        None,
+        None,
+        None,
+        vestingPeriod,
+        Instant.parse("2026-10-27T12:34:56.123456Z"),
+      )
+
+    def testUnchanged(description: String)(
+        spec: gl.GovernanceLockSpecification,
+        expected: Json,
+    ) =
+      s"not change for a $description" in {
+        glu.governanceLockSpecificationJson(spec) shouldBe expected
+      }
+
+    testUnchanged("featured app full lock")(
+      pinnedFullSpec(featuredApp),
+      Json.obj(
+        "tag" := "GLS_FullLock",
+        "value" := Json.obj(
+          "kind" := Json.obj(
+            "tag" := "GLK_FeaturedApp",
+            "value" := Json.obj("provider" := provider),
+          )
+        ),
+      ),
+    )
+
+    testUnchanged("provisional featured app full lock")(
+      pinnedFullSpec(provisionalFeaturedApp),
+      Json.obj(
+        "tag" := "GLS_FullLock",
+        "value" := Json.obj(
+          "kind" := Json.obj(
+            "tag" := "GLK_ProvisionalFeaturedApp",
+            "value" := Json.obj("provider" := provider),
+          )
+        ),
+      ),
+    )
+
+    testUnchanged("super validator full lock")(
+      pinnedFullSpec(superValidator),
+      Json.obj(
+        "tag" := "GLS_FullLock",
+        "value" := Json.obj(
+          "kind" := Json.obj(
+            "tag" := "GLK_SuperValidatorRightsOwner",
+            "value" := Json.obj("svName" := "sv1"),
+          )
+        ),
+      ),
+    )
+
+    testUnchanged("featured app vesting lock")(
+      pinnedVestingSpec(featuredApp, new RelTime(5_184_000_000_000L)),
+      Json.obj(
+        "tag" := "GLS_VestingLock",
+        "value" := Json.obj(
+          "kind" := Json.obj(
+            "tag" := "GLK_FeaturedApp",
+            "value" := Json.obj("provider" := provider),
+          ),
+          "vestingPeriod" := Json.obj("microseconds" := 5184000000000L),
+          "endTime" := "2026-10-27T12:34:56.123456Z",
+        ),
+      ),
+    )
+
+    testUnchanged("provisional featured app vesting lock")(
+      pinnedVestingSpec(provisionalFeaturedApp, new RelTime(0L)),
+      Json.obj(
+        "tag" := "GLS_VestingLock",
+        "value" := Json.obj(
+          "kind" := Json.obj(
+            "tag" := "GLK_ProvisionalFeaturedApp",
+            "value" := Json.obj("provider" := provider),
+          ),
+          "vestingPeriod" := Json.obj("microseconds" := 0),
+          "endTime" := "2026-10-27T12:34:56.123456Z",
+        ),
+      ),
+    )
+
+    testUnchanged("super validator vesting lock")(
+      pinnedVestingSpec(superValidator, new RelTime(31_557_600_000_000L)),
+      Json.obj(
+        "tag" := "GLS_VestingLock",
+        "value" := Json.obj(
+          "kind" := Json.obj(
+            "tag" := "GLK_SuperValidatorRightsOwner",
+            "value" := Json.obj("svName" := "sv1"),
+          ),
+          "vestingPeriod" := Json.obj("microseconds" := 31557600000000L),
+          "endTime" := "2026-10-27T12:34:56.123456Z",
+        ),
+      ),
+    )
   }
 
   "Memo.parseTarget" should {
