@@ -30,7 +30,7 @@ import {
   activeSynchronizerRegistrationPayload,
   svPartyId,
 } from '../mocks/constants';
-import { Wrapper } from '../helpers';
+import { testQueryClient, Wrapper } from '../helpers';
 import {
   EFFECTIVE_AT_LABEL,
   PROPOSAL_CREATED_LABEL,
@@ -472,12 +472,16 @@ describe('Proposal Details Content', () => {
         HttpResponse.json({ error: 'Service Unavailable' }, { status: 503 })
       )
     );
-    renderUnfeatureDetails(unfeatureInstructionDetails('a-party-id::1014912492'));
+    const provider = 'a-party-id::1014912492';
+    renderUnfeatureDetails(unfeatureInstructionDetails(provider));
 
     expect(screen.getByTestId('proposal-details-unfeature-instruction-value')).toBeInTheDocument();
-    // Give the failing lookup time to settle before checking that the row
-    // stays absent.
-    await new Promise(resolve => setTimeout(resolve, 1000));
+    // The row is absent while the lookup loads too: wait until it has failed.
+    await waitFor(() => {
+      expect(testQueryClient.getQueryState(['featuredAppRightsOfProvider', provider])?.status).toBe(
+        'error'
+      );
+    });
     expect(
       screen.queryByTestId('proposal-details-unfeature-right-status-value')
     ).not.toBeInTheDocument();
