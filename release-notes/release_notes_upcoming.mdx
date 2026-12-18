@@ -256,3 +256,21 @@
           which SVs use to archive unlock and withdrawal proposals after they expire. Expired transfers and
           substitutions continue to use `DsoRules_GovernanceLockTransfer_DsoExpire` and
           `DsoRules_GovernanceLockSubstitution_DsoExpire`.
+
+      - Allow SVs to top up their SV governance locks (lock kind `GLK_SuperValidatorRightsOwner`) with SV reward coupons.
+        The coupons are minted, and a share of the minted amount, set by `svRewardCouponPercentage`
+        (greater than 0.0 and at most 1.0), is locked. The rest is returned to the owner as liquid Amulet.
+        As with other lock requests, the new funds are merged with the existing locks of the owner that have the same specification.
+        A top-up fails if the coupons mint nothing, e.g., because the round has no SV issuance.
+
+        - Add the `ExternalPartyAmuletRules_MintSvRewardsIntoLock` choice, which the lock owner uses to mint
+          their SV reward coupons into an SV lock. It creates the lock if none exists, unless `requireExistingLock` is set.
+
+        - Add the `MintingDelegation_MintSvRewardsIntoLock` choice, which a minting delegate uses to mint the SV reward coupons
+          of the beneficiary into an existing SV lock of the beneficiary.
+
+        - Add the `CO_MintSvRewardsIntoLock` wallet batch operation, which the validator uses to mint the SV reward coupons
+          of the end user into an existing SV lock of the end user.
+
+        The delegate and the validator can only top up an existing lock, so that only the owner chooses
+        the controllers, vesting and SV name of the lock.
