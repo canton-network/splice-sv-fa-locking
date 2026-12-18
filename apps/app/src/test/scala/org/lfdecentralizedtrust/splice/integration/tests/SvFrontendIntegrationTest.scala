@@ -699,16 +699,10 @@ class SvFrontendIntegrationTest
         onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
         grantFeaturedAppRight(aliceWalletClient)
         val providerPartyId = aliceWalletClient.userStatus().party
-        // sv1 rejects the vote while its DSO store lacks the right.
-        clue("sv1's DSO store has ingested alice's featured app right") {
-          eventually() {
-            sv1Backend.appState.dsoStore
-              .lookupFeaturedAppRight(
-                PartyId.tryFromProtoPrimitive(providerPartyId)
-              )
-              .futureValue shouldBe defined
-          }
-        }
+        waitForSvToIngestFeaturedAppRight(
+          sv1Backend,
+          PartyId.tryFromProtoPrimitive(providerPartyId),
+        )
 
         // With splice-dso-governance 0.1.33 vetted, the form asks only for the
         // provider, with no contract-id selector, and the vote names the

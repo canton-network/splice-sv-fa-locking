@@ -101,6 +101,7 @@ class RevokeFeaturedAppRightInstructionTimeBasedIntegrationTest
   private def createRevokeInstruction(providerParty: PartyId)(implicit
       env: SpliceTestConsoleEnvironment
   ): Unit = {
+    waitForSvToIngestFeaturedAppRight(sv1Backend, providerParty)
     val dsoInfo = sv1Backend.getDsoInfo()
     actAndCheck(
       "SV votes to revoke the provider's featured app right",
