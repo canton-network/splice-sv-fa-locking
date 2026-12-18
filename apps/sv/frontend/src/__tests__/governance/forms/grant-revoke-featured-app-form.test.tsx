@@ -394,6 +394,7 @@ describe('Grant Featured App Form', () => {
     });
   });
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove.
   test('ignores a change of the revoke right instruction flag', async () => {
     forgetFeatureSupport();
     await mockRevokeInstructionSupport(false);
@@ -453,6 +454,9 @@ describe('Grant Featured App Form', () => {
   });
 });
 
+// TODO(canton-network/splice-sv-fa-locking#321): remove
+// mockRevokeInstructionSupport, forgetFeatureSupport and waitForUnknownFlag.
+//
 // An undefined flag answers 'unknown', as the backend does when it cannot
 // determine it. Refetches a loaded flag, so that the form has the new one
 // once this resolves rather than after the next poll.
@@ -493,6 +497,7 @@ const renderRevokeForm = async () => {
   await screen.findByTestId('revoke-featured-app-partyId');
 };
 
+// TODO(canton-network/splice-sv-fa-locking#321): remove.
 describe('Revoke Featured App Form, revoke right instruction flag off (legacy)', () => {
   beforeEach(async () => {
     forgetFeatureSupport();
@@ -849,6 +854,7 @@ describe('Revoke Featured App Form, revoke right instruction flag off (legacy)',
 });
 
 describe('Revoke Featured App Form, revoke right instruction flag on', () => {
+  // TODO(canton-network/splice-sv-fa-locking#321): remove.
   beforeEach(() => {
     forgetFeatureSupport();
   });
@@ -964,6 +970,8 @@ describe('Revoke Featured App Form, revoke right instruction flag on', () => {
     expect(captured.body).not.toContain('rightCid');
   });
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove this and the rest of
+  // this describe: the flag switch and loading cases.
   test('asks to fill in the form again when the revoke right instruction flag turns off on the review page', async () => {
     const captured = captureVoteRequest();
     const user = userEvent.setup();

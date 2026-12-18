@@ -9,6 +9,8 @@ import { server, svUrl } from './setup/setup';
 
 beforeAll(() => loginOnMount('sv1'));
 
+// TODO(canton-network/splice-sv-fa-locking#321): remove these flag cases, and
+// this file if no other feature is left.
 describe('useFeatureSupport', () => {
   // The query client is shared between tests: drop the data an earlier test
   // loaded, so that each test reads its own response.

@@ -42,6 +42,8 @@ export const useDsoInfos = (): UseQueryResult<DsoInfo & Partial<SvInfo>> => {
   });
 };
 
+// TODO(canton-network/splice-sv-fa-locking#321): remove revokeInstructionFlag
+// and revokeFeaturedAppRightInstruction in useFeatureSupport.
 const revokeInstructionFlag = (flag: string | undefined): boolean | undefined => {
   switch (flag) {
     case 'supported':

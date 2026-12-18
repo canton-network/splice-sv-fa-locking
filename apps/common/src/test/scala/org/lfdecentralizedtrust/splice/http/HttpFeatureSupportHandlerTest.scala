@@ -16,6 +16,8 @@ import org.scalatest.wordspec.AsyncWordSpec
 
 import scala.concurrent.Future
 
+// TODO(canton-network/splice-sv-fa-locking#321): delete this suite together
+// with the revoke_featured_app_right_instruction lookup.
 class HttpFeatureSupportHandlerTest extends AsyncWordSpec with BaseTest {
 
   private val dsoParty = PartyId.tryFromProtoPrimitive("dso::1220dso")

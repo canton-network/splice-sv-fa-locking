@@ -23,6 +23,8 @@ trait SvFrontendTestUtil extends TestCommon {
     }
   }
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove: only
+  // SvFrontendLegacyUnfeatureIntegrationTest uses it.
   def selectFirstMuiOption(dropdownId: String)(implicit webDriver: WebDriverType): Unit = {
     // Reset potentially stale state and retry the full open+select sequence.
     eventually() {

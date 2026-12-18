@@ -39,6 +39,8 @@ object FeaturedAppRightValidator {
   def validateFeaturedAppRightAction(
       action: ActionRequiringConfirmation,
       store: SvDsoStore,
+      // TODO(canton-network/splice-sv-fa-locking#321): remove this parameter
+      // and its pass-through in SvApp.createVoteRequest.
       packageVersionSupport: PackageVersionSupport,
   )(implicit ec: ExecutionContext, tc: TraceContext): Future[Either[String, Unit]] = {
     action match {
@@ -85,6 +87,10 @@ object FeaturedAppRightValidator {
     }
   }
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove validateRevoke and
+  // reject SRARC_RevokeFeaturedAppRight unconditionally, naming
+  // SRARC_CreateRevokeFeaturedAppRightInstruction.
+  //
   // The SV UI creates this vote only while revoke instructions are not
   // supported; once they are, a revoke instruction replaces it.
   private def validateRevoke(
@@ -131,6 +137,8 @@ object FeaturedAppRightValidator {
       ec: ExecutionContext,
       tc: TraceContext,
   ): Future[Either[String, Unit]] =
+    // TODO(canton-network/splice-sv-fa-locking#321): remove the support check
+    // and its `case false`; keep the check that the provider has a right.
     supportsRevokeInstruction(store, packageVersionSupport).flatMap {
       case false =>
         Future.successful(
@@ -160,6 +168,8 @@ object FeaturedAppRightValidator {
         }
     }
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove.
+  //
   // The SV app's feature-support endpoint reports the same check as
   // `revoke_featured_app_right_instruction`.
   private def supportsRevokeInstruction(

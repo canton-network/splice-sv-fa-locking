@@ -1291,6 +1291,8 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
     }
 
     "validateFeaturedAppRightAction" should {
+      // TODO(canton-network/splice-sv-fa-locking#321): remove
+      // packageVersionSupport and unusedPackageVersionSupport.
       def packageVersionSupport(
           revokeInstructionSupported: Boolean
       ): PackageVersionSupport = {
@@ -1594,6 +1596,8 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         } yield result shouldBe Right(())
       }
 
+      // TODO(canton-network/splice-sv-fa-locking#321): replace this case and
+      // the next with one that rejects every SRARC_RevokeFeaturedAppRight.
       "accept a revoke of an existing right and reject a missing one" in {
         val existingCid = nextCid()
         val missingCid = nextCid()
@@ -1663,6 +1667,7 @@ abstract class SvDsoStoreTest extends StoreTestBase with HasExecutionContext {
         }
       }
 
+      // TODO(canton-network/splice-sv-fa-locking#321): remove.
       "reject a revoke instruction while instructions are unsupported" in {
         for {
           store <- mkStore()

@@ -178,6 +178,8 @@ describe('Review Proposal Component', () => {
         effectiveDate={effectiveDate}
         formType="revoke-right"
         providerPartyId={providerPartyId}
+        // TODO(canton-network/splice-sv-fa-locking#321): remove revokeRight
+        // and the checks of the revokeRight field.
         revokeRight={contractId}
         onEdit={() => {}}
         onSubmit={() => {}}

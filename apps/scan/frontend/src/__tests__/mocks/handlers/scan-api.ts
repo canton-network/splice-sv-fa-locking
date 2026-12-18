@@ -28,6 +28,8 @@ export const buildScanMock = (baseScanUrl: string): HttpHandler[] => {
   return [
     http.get(`${scanUrl}/v0/feature-support`, () => {
       return HttpResponse.json<FeatureSupportResponse>({
+        // TODO(canton-network/splice-sv-fa-locking#321): remove **IF** the
+        // field is dropped.
         revoke_featured_app_right_instruction: 'supported',
       });
     }),

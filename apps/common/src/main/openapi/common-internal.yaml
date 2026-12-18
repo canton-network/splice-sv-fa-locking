@@ -486,6 +486,8 @@ components:
       required:
         - revoke_featured_app_right_instruction
       properties:
+        # TODO(canton-network/splice-sv-fa-locking#321): drop this field, or
+        # always report `supported` (decide).
         revoke_featured_app_right_instruction:
           description: |
             Whether votes can use

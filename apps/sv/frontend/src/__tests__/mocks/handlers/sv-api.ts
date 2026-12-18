@@ -126,6 +126,8 @@ export const buildSvMock = (svUrl: string): HttpHandler[] => [
 
   http.get(`${svUrl}/v0/admin/feature-support`, () => {
     return HttpResponse.json<FeatureSupportResponse>({
+      // TODO(canton-network/splice-sv-fa-locking#321): remove **IF** the field
+      // is dropped.
       revoke_featured_app_right_instruction: 'supported',
     });
   }),

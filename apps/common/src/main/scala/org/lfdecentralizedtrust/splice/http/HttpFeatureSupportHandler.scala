@@ -22,6 +22,10 @@ trait HttpFeatureSupportHandler extends Spanning with NamedLogging {
   protected val workflowId: String
   protected implicit val tracer: Tracer
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove featureSupportCache,
+  // lookupFeatureSupport and featureSupportCacheTtl, together with the
+  // revoke_featured_app_right_instruction lookup.
+  //
   // UIs poll this endpoint, and Scan serves it without authentication.
   // Serving each response for a while bounds the participant lookups to one
   // per interval, however many clients poll. An unknown response is served

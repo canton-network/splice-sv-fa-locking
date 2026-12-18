@@ -234,6 +234,9 @@ export const ProposalSummary: React.FC<ProposalSummaryProps> = props => {
                 />
               }
             />
+            {/* TODO(canton-network/splice-sv-fa-locking#321): remove the
+                revokeRight prop and field: the unfeature form no longer
+                names a contract id. */}
             {props.revokeRight !== undefined && (
               <ProposalReviewField
                 id="revokeRight"

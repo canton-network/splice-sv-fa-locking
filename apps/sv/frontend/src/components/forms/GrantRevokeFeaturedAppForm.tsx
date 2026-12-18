@@ -54,6 +54,8 @@ import { GrantWarnings } from './GrantWarnings';
 import { createProposalSubmitButtonSx } from '../../constants/formButtonStyles';
 
 type ProviderId = string;
+// TODO(canton-network/splice-sv-fa-locking#321): remove FeaturedAppRightId
+// and the rightCid field, also from defaultValues.
 type FeaturedAppRightId = string;
 
 interface ExtraFormField {
@@ -86,6 +88,9 @@ export interface GrantRevokeFeaturedAppFormProps {
   selectedAction: GrantRevokeFeaturedAppActions;
 }
 
+// TODO(canton-network/splice-sv-fa-locking#321): remove RevokeFormType and
+// useFormType: the form always creates an InstructionVote.
+//
 // Which vote the form to unfeature an app creates. A DirectVote names the
 // provider's FeaturedAppRight by contract id. Once the underlock automation is
 // in place, it can replace a provider's FeaturedAppRight with a new contract,
@@ -118,6 +123,8 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
   const initialExpiration = getInitialExpiration(dsoInfosQuery.data);
   const initialEffectiveDate = dayjs(initialExpiration).add(1, 'day');
   const [showConfirmation, setShowConfirmation] = useState(false);
+  // TODO(canton-network/splice-sv-fa-locking#321): remove the picker: only
+  // the DirectVote form uses it.
   const picker = useFeaturedAppRightPicker(readClient);
   const mutation = useProposalMutation();
 
@@ -128,6 +135,9 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
   const { providerFieldTitle, testIdPrefix, reviewFormKey } =
     GRANT_REVOKE_FEATURED_APP_CONFIG[formAction];
   const createProposalAction = createProposalActions.find(a => a.value === formAction);
+  // TODO(canton-network/splice-sv-fa-locking#321): remove formType,
+  // revokeFormType and the tracking of form type changes below.
+  //
   // The hook runs for both actions, as hooks must; the grant form has no
   // RevokeFormType.
   const formType = useFormType();
@@ -217,6 +227,9 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
             },
           },
         }),
+        // TODO(canton-network/splice-sv-fa-locking#321): always create
+        // SRARC_CreateRevokeFeaturedAppRightInstruction; remove the
+        // SRARC_RevokeFeaturedAppRight branch.
         SRARC_RevokeFeaturedAppRight: formValues =>
           revokeFormType === 'InstructionVote'
             ? {
@@ -260,6 +273,9 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
     },
   });
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove everything from
+  // here to renderRevokeForm: the DirectVote contract id selection and the
+  // notice that the vote type changed.
   useEffect(() => {
     if (revokeFormType !== 'DirectVote') return;
 
@@ -308,6 +324,8 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
     );
   }
 
+  // TODO(canton-network/splice-sv-fa-locking#321): remove the 'Loading' and
+  // 'DirectVote' cases; render only the InstructionVote provider field.
   const renderRevokeForm = (formType: RevokeFormType | undefined) => {
     switch (formType) {
       case undefined:
@@ -416,6 +434,8 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
             appKind={form.state.values.appKind}
             opsParties={form.state.values.opsParties}
             providerPartyId={form.state.values.partyId}
+            // TODO(canton-network/splice-sv-fa-locking#321): remove
+            // revokeRight.
             revokeRight={
               revokeFormType === 'InstructionVote' ? undefined : form.state.values.rightCid
             }
@@ -593,6 +613,8 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
           <form.FormControls
             showConfirmation={showConfirmation}
             onEdit={() => setShowConfirmation(false)}
+            // TODO(canton-network/splice-sv-fa-locking#321): remove disabled:
+            // the form no longer waits for the form type.
             disabled={revokeFormType === 'Loading'}
           />
         </form.AppForm>

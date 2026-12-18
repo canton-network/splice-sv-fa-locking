@@ -694,6 +694,8 @@ class SvFrontendIntegrationTest
         }
     }
 
+    // TODO(canton-network/splice-sv-fa-locking#321): drop the tag if
+    // compatibility tests no longer run against splice-dso-governance < 0.1.33.
     "Unfeature Application by naming the provider" taggedAs Tags.SpliceDsoGovernance_0_1_33 in {
       implicit env =>
         onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
