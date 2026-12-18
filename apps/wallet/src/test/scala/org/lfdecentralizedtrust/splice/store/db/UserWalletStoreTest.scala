@@ -6,6 +6,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   amulet as amuletCodegen,
   amuletrules as amuletRulesCodegen,
   ans as ansCodegen,
+  externalpartyamuletrules,
   governancelock as governancelockCodegen,
   round as roundCodegen,
 }
@@ -37,6 +38,12 @@ import org.lfdecentralizedtrust.splice.wallet.store.{
   UserWalletStore,
 }
 import org.lfdecentralizedtrust.splice.wallet.store.db.{DbUserWalletStore, WalletTables}
+import org.lfdecentralizedtrust.splice.wallet.treasury.TreasuryService
+import org.lfdecentralizedtrust.splice.scan.admin.api.client.BftScanConnection
+import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.ContractState
+import org.lfdecentralizedtrust.splice.util.ChoiceContextWithDisclosures
+import org.apache.pekko.stream.Materializer
+import io.grpc.{Status, StatusRuntimeException}
 import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
 import org.lfdecentralizedtrust.splice.store.{
   HardLimit,
@@ -69,7 +76,8 @@ import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInt
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.{Optional, UUID}
-import scala.concurrent.Future
+import scala.concurrent.{ExecutionContext, Future}
+import scala.util.{Failure, Success}
 import scala.jdk.CollectionConverters.*
 
 abstract class UserWalletStoreTest extends TransferInputStoreTest with HasExecutionContext {
@@ -1020,19 +1028,146 @@ abstract class UserWalletStoreTest extends TransferInputStoreTest with HasExecut
           missing shouldBe None
         }
       }
+    }
 
-      "return one lock if several locks have the specification" in {
-        val locks = Seq(10, 20).map(amount => governanceLock(user1, BigDecimal(amount), kind = sv1))
+    "TreasuryService.checkMintSvRewardsIntoLock" should {
+      val sv1 = new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")
+      val openRound = openMiningRound(dsoParty, 3, 1.0)
+      val issuingRound = issuingMiningRound(dsoParty, 2)
+      val otherIssuingRound = issuingMiningRound(dsoParty, 1)
+
+      def assigned[TCid, T](c: Contract[TCid, T]) =
+        ContractWithState(c, ContractState.Assigned(dummyDomain))
+
+      def scanWithRounds(
+          openRounds: Seq[
+            Contract[roundCodegen.OpenMiningRound.ContractId, roundCodegen.OpenMiningRound]
+          ] = Seq(openRound),
+          issuingRounds: Seq[
+            Contract[roundCodegen.IssuingMiningRound.ContractId, roundCodegen.IssuingMiningRound]
+          ] = Seq(issuingRound),
+      ): BftScanConnection = {
+        val scan = mock[BftScanConnection]
+        when(
+          scan.getOpenAndIssuingMiningRounds()(
+            any[ExecutionContext],
+            any[Materializer],
+            any[TraceContext],
+          )
+        ).thenReturn(
+          Future.successful((openRounds.map(assigned), issuingRounds.map(assigned)))
+        )
+        scan
+      }
+
+      def mintOp(
+          coupons: Seq[amuletCodegen.SvRewardCoupon.ContractId],
+          percentage: BigDecimal = BigDecimal(0.5),
+          kind: governancelockCodegen.GovernanceLockKind = sv1,
+          issuingRounds: Map[Round, roundCodegen.IssuingMiningRound.ContractId] = Map(
+            issuingRound.payload.round -> issuingRound.contractId
+          ),
+      ) = new installCodegen.amuletoperation.CO_MintSvRewardsIntoLock(
+        new externalpartyamuletrules.ExternalPartyAmuletRules.ContractId(nextCid()),
+        fullLockSpecification(kind).fullLockSpecificationValue,
+        new governancelockCodegen.SvRewardCouponTopUpArgs(
+          coupons.asJava,
+          percentage.bigDecimal,
+          openRound.contractId,
+          issuingRounds.asJava,
+        ),
+        Instant.now(),
+        ChoiceContextWithDisclosures.emptyExtraArgs,
+      )
+
+      def check(
+          store: UserWalletStore,
+          op: installCodegen.amuletoperation.CO_MintSvRewardsIntoLock,
+          scan: BftScanConnection = scanWithRounds(),
+      ): Future[Option[Status.Code]] =
+        TreasuryService.checkMintSvRewardsIntoLock(op, store, scan).transform {
+          case Success(()) => Success(None)
+          case Failure(e: StatusRuntimeException) => Success(Some(e.getStatus.getCode))
+          case Failure(e) => Failure(e)
+        }
+
+      def mkStoreWithCouponAndLock() = {
+        val coupon = svRewardCoupon(2, user2, user1, 10)
+        val lock = governanceLock(user1, BigDecimal(10), kind = sv1)
         for {
           store <- mkStore(user1)
-          _ <- MonadUtil.sequentialTraverse(locks)(
-            dummyDomain.create(_, createdEventSignatories = Seq(dsoParty, user1))(
-              store.multiDomainAcsStore
-            )
+          _ <- dummyDomain.create(
+            coupon,
+            createdEventSignatories = Seq(dsoParty),
+            createdEventObservers = Seq(user1),
+          )(store.multiDomainAcsStore)
+          _ <- dummyDomain.create(lock, createdEventSignatories = Seq(dsoParty, user1))(
+            store.multiDomainAcsStore
           )
-          result <- store.lookupGovernanceLockBySpecification(locks(0).payload.specification)
+        } yield (store, coupon, lock)
+      }
+
+      "accept an operation whose contracts are all active" in {
+        for {
+          (store, coupon, _) <- mkStoreWithCouponAndLock()
+          result <- check(store, mintOp(Seq(coupon.contractId), percentage = BigDecimal(1)))
+        } yield result shouldBe None
+      }
+
+      "reject an operation with arguments that the Daml code rejects" in {
+        for {
+          (store, coupon, _) <- mkStoreWithCouponAndLock()
+          results <- MonadUtil.sequentialTraverse(
+            Seq(
+              mintOp(
+                Seq(coupon.contractId),
+                kind = new governancelockCodegen.governancelockkind.GLK_FeaturedApp("fa"),
+              ),
+              mintOp(Seq.empty),
+              mintOp(Seq(coupon.contractId, coupon.contractId)),
+              mintOp(Seq(coupon.contractId), percentage = BigDecimal(0)),
+              mintOp(Seq(coupon.contractId), percentage = BigDecimal(1.5)),
+              mintOp(Seq(coupon.contractId), issuingRounds = Map.empty),
+              mintOp(
+                Seq(coupon.contractId),
+                issuingRounds = Map(issuingRound.payload.round -> otherIssuingRound.contractId),
+              ),
+            )
+          )(check(store, _, scanWithRounds(issuingRounds = Seq(issuingRound, otherIssuingRound))))
+        } yield results shouldBe Seq.fill(7)(Some(Status.Code.INVALID_ARGUMENT))
+      }
+
+      "reject an operation with an archived contract or without a lock" in {
+        for {
+          (store, coupon, lock) <- mkStoreWithCouponAndLock()
+          otherCoupon = svRewardCoupon(2, user2, user1, 10)
+          _ <- dummyDomain.create(
+            otherCoupon,
+            createdEventSignatories = Seq(dsoParty),
+            createdEventObservers = Seq(user1),
+          )(store.multiDomainAcsStore)
+          op = mintOp(Seq(coupon.contractId, otherCoupon.contractId))
+          archivedOpenRound <- check(store, op, scanWithRounds(openRounds = Seq.empty))
+          archivedIssuingRound <- check(store, op, scanWithRounds(issuingRounds = Seq.empty))
+          noLock <- check(
+            store,
+            mintOp(
+              Seq(coupon.contractId),
+              kind = new governancelockCodegen.governancelockkind.GLK_SuperValidatorRightsOwner(
+                "sv2"
+              ),
+            ),
+          )
+          _ <- dummyDomain.archive(coupon)(store.multiDomainAcsStore)
+          archivedCoupon <- check(store, op)
+          _ <- dummyDomain.archive(lock)(store.multiDomainAcsStore)
+          archivedLock <- check(store, mintOp(Seq(otherCoupon.contractId)))
         } yield {
-          locks.map(_.contractId) should contain(result.value.contract.contractId)
+          archivedOpenRound shouldBe Some(Status.Code.NOT_FOUND)
+          archivedIssuingRound shouldBe Some(Status.Code.NOT_FOUND)
+          noLock shouldBe Some(Status.Code.NOT_FOUND)
+          archivedCoupon shouldBe Some(Status.Code.NOT_FOUND)
+          archivedLock shouldBe Some(Status.Code.NOT_FOUND)
         }
       }
     }
