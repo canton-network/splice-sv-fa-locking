@@ -133,8 +133,8 @@ export const GrantRevokeFeaturedAppForm: React.FC<GrantRevokeFeaturedAppFormProp
   const formType = useFormType();
   const revokeFormType = formAction === 'SRARC_RevokeFeaturedAppRight' ? formType : undefined;
 
-  // Any data that the user entered on a revoke feature app right form are no
-  // no loger valid when the `revokeFeaturedAppRightInstruction` feature flag
+  // Data the user entered on the revoke featured app right form is no
+  // longer valid when the `revokeFeaturedAppRightInstruction` feature flag
   // switches the revoke form between DirectVote and InstructionVote.
   // The form asks the user to acknowledge the form type change and start over.
   //
