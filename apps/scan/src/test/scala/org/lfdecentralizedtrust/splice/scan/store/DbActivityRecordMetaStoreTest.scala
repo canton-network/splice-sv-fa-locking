@@ -260,6 +260,30 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
+    "pass assertCompleteActivity on fully-archived rounds when the extras side started late" in {
+      // Positive branch of the combine with both rows present: with app
+      // (4, 10) and extras (8, 10), merged earliest_complete = max(4,8)+1 = 9
+      // and latest_complete = min(10,10) = 10.
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          8L,
+          Some(10L),
+        )
+        _ <- metaStore.assertCompleteActivity(9L)
+        _ <- metaStore.assertCompleteActivity(10L)
+        tooEarly <- metaStore.assertCompleteActivity(8L).failed
+      } yield {
+        tooEarly.getMessage should include("Incomplete app activity")
+      }
+    }
+
     "report CannotProvide for ingestionStatusForRound when either side does" in {
       for {
         metaStore <- newStores()
