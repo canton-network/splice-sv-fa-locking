@@ -53,10 +53,13 @@ export function doPaymasterTrafficReport(
     latestRound.contract.payload.trafficPrice != null
       ? new BigNumber(latestRound.contract.payload.trafficPrice)
       : defaultTrafficPrice;
+  // ×1.2 margin absorbs stale configSchedule.initialValue (client doesn't
+  // see futureValues); the daml choice refunds any excess as change.
   const trafficCostAmulet = new BigNumber(reportBytes)
     .div(1_000_000)
     .times(trafficPrice)
-    .div(amuletPrice);
+    .div(amuletPrice)
+    .times(1.2);
   const memo = `${trafficPurchaseMemoPrefix}synchronizer-id=${synchronizerId}&migration-id=0`;
   const result = validatorClient.v0.wallet.createTransferOffer(
     trafficCostAmulet.toFixed(10),

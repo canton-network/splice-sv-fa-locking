@@ -95,12 +95,13 @@ export type GetAmuletRulesProxyResponse = z.infer<typeof getAmuletRulesProxyResp
 // Only the fields we need of the open mining rounds in
 // Splice.Round:OpenMiningRound. `trafficPrice` is the per-round override of
 // `AmuletConfig.decentralizedSynchronizer.fees.extraTrafficPrice`.
+// Callers rely on scan-proxy returning rounds sorted ascending by round.number
+// (HttpScanAppClient.scala .sortBy(_.payload.round.number)).
 export const getOpenAndIssuingMiningRoundsProxyResponse = z.object({
   open_mining_rounds: z.array(
     z.object({
       contract: z.object({
         payload: z.object({
-          round: z.object({ number: z.string() }),
           amuletPrice: z.string(),
           trafficPrice: z.string().nullish(),
         }),
