@@ -16,6 +16,8 @@ import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreTestBase, Upd
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, SplicePostgresTest}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
+import slick.dbio.DBIO
+import slick.jdbc.PostgresProfile.api.jdbcActionExtensionMethods
 
 import java.util.concurrent.atomic.AtomicLong
 import scala.concurrent.Future
@@ -410,6 +412,34 @@ class DbActivityRecordMetaStoreTest
         loaded.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(200L)
       }
     }
+
+    "keep appMetaChecked false when the ensure transaction rolls back" in {
+      // Pins the post-commit hook contract: the flag must NOT be set from
+      // inside the DBIO. If a tx that ran ensureAppMetaDBIO rolls back, no
+      // row is written AND the flag stays false so the next batch retries.
+      for {
+        metaStore <- newStores()
+        failure <- futureUnlessShutdownToFuture(
+          storage.underlying.queryAndUpdate(
+            metaStore
+              .ensureAppMetaDBIO((CantonTimestamp.ofEpochMicro(100L), 4L))
+              .andThen(DBIO.failed(new RuntimeException("test rollback")))
+              .transactionally,
+            "test.ensureAppMeta.rollback",
+          )
+        ).failed
+        result <- runEnsureAppMeta(metaStore, (CantonTimestamp.ofEpochMicro(200L), 5L))
+        loaded <- metaStore.lookupAppActivityRecordMeta(
+          metaStore.ingestionVersions.code,
+          metaStore.ingestionVersions.user,
+        )
+      } yield {
+        failure.getMessage should include("test rollback")
+        result shouldBe DbActivityRecordMetaStore.InsertMeta
+        loaded.value.earliestIngestedRound shouldBe 5L
+        loaded.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(200L)
+      }
+    }
   }
 
   // ============ combinedMeta() DB reader ============
@@ -705,6 +735,18 @@ class DbActivityRecordMetaStoreTest
       storage.underlying.queryAndUpdate(
         metaStore.ensureExtraMetaDBIO(ingestionStart, lastArchivedRoundO),
         "test.ensureExtraMeta",
+      )
+    )
+
+  private def runEnsureAppMeta(
+      metaStore: DbActivityRecordMetaStore,
+      ingestionStart: (CantonTimestamp, Long),
+      lastArchivedRoundO: Option[Long] = None,
+  ): Future[DbActivityRecordMetaStore.MetaCheckResult] =
+    futureUnlessShutdownToFuture(
+      storage.underlying.queryAndUpdate(
+        metaStore.ensureAppMetaDBIO(ingestionStart, lastArchivedRoundO),
+        "test.ensureAppMeta",
       )
     )
 
