@@ -77,6 +77,12 @@ export const getAmuletRulesProxyResponse = z.object({
             packageConfig: z.object({
               wallet: z.string(),
             }),
+            decentralizedSynchronizer: z.object({
+              fees: z.object({
+                // Default extra traffic price in $/MB; mining rounds may override.
+                extraTrafficPrice: z.string(),
+              }),
+            }),
           }),
         }),
       }),
@@ -85,6 +91,27 @@ export const getAmuletRulesProxyResponse = z.object({
 });
 
 export type GetAmuletRulesProxyResponse = z.infer<typeof getAmuletRulesProxyResponse>;
+
+// Only the fields we need of the open mining rounds in
+// Splice.Round:OpenMiningRound. `trafficPrice` is the per-round override of
+// `AmuletConfig.decentralizedSynchronizer.fees.extraTrafficPrice`.
+export const getOpenAndIssuingMiningRoundsProxyResponse = z.object({
+  open_mining_rounds: z.array(
+    z.object({
+      contract: z.object({
+        payload: z.object({
+          round: z.object({ number: z.string() }),
+          amuletPrice: z.string(),
+          trafficPrice: z.string().nullish(),
+        }),
+      }),
+    }),
+  ),
+});
+
+export type GetOpenAndIssuingMiningRoundsProxyResponse = z.infer<
+  typeof getOpenAndIssuingMiningRoundsProxyResponse
+>;
 
 export const damlFeaturedAppKinds: Record<FeaturedAppKind, string> = {
   basic: 'FAK_Basic',

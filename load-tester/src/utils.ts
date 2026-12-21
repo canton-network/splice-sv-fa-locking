@@ -43,6 +43,7 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
   adminClient: ValidatorClient;
   senderClient: ValidatorClient;
   recipientClient: ValidatorClient;
+  senderIndex: number;
 } {
   if (validators.length > 1) {
     // Pick two random available validators
@@ -73,7 +74,7 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
       recipientFeatured,
     );
 
-    return { adminClient, senderClient, recipientClient };
+    return { adminClient, senderClient, recipientClient, senderIndex };
   } else {
     const validatorConf: ValidatorConf = validators[0];
     const { adminToken, walletBaseUrl, userTokens } = validatorConf;
@@ -91,7 +92,7 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
     const senderClient = new ValidatorClient(walletBaseUrl, senderToken, senderFeatured);
     const recipientClient = new ValidatorClient(walletBaseUrl, recipientToken, recipientFeatured);
 
-    return { adminClient, senderClient, recipientClient };
+    return { adminClient, senderClient, recipientClient, senderIndex };
   }
 }
 

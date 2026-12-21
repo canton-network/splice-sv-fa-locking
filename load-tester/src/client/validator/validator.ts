@@ -11,6 +11,7 @@ import {
   FeaturedAppRightSpec,
   GetAmuletRulesProxyResponse,
   GetBalanceResponse,
+  GetOpenAndIssuingMiningRoundsProxyResponse,
   ListTransferOffersResponse,
   LookupFeaturedAppRightResponse,
   UserStatusResponse,
@@ -18,6 +19,7 @@ import {
   createTransferOfferResponse,
   getAmuletRulesProxyResponse,
   getBalanceResponse,
+  getOpenAndIssuingMiningRoundsProxyResponse,
   listTransferOffersResponse,
   lookupFeaturedAppRightResponse,
   userStatusResponse,
@@ -85,6 +87,15 @@ export class ValidatorClient {
           })
           .then(resp => jsonStringDecoder(getAmuletRulesProxyResponse, resp.body));
       },
+      getOpenAndIssuingMiningRounds: (): GetOpenAndIssuingMiningRoundsProxyResponse | undefined => {
+        return this.http.get
+          .success(
+            `${this.validatorBaseUrl}/api/validator/v0/scan-proxy/open-and-issuing-mining-rounds`,
+            null,
+            { headers: this.headers() },
+          )
+          .then(resp => jsonStringDecoder(getOpenAndIssuingMiningRoundsProxyResponse, resp.body));
+      },
       lookupFeaturedAppRight: (
         providerPartyId: string,
       ): LookupFeaturedAppRightResponse | undefined => {
@@ -137,6 +148,7 @@ export class ValidatorClient {
       createTransferOffer: (
         amount: string,
         receiver_party_id: string,
+        description: string = 'createTransfer from load tester',
       ): CreateTransferOfferResponse | undefined => {
         const tracking_id = uuidv4();
 
@@ -147,7 +159,7 @@ export class ValidatorClient {
               amount,
               tracking_id,
               receiver_party_id,
-              description: 'createTransfer from load tester',
+              description,
               expires_at: getTomorrowMs(),
             }),
             {
