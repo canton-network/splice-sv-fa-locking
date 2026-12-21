@@ -59,6 +59,25 @@ export const configSchema = z
       enabled: z.boolean(),
       maxVUs: z.number(),
     }),
+    // Paymaster user configuration. Feature off when unset. Requires a pre-provisioned
+    // DedicatedSynchronizer on the cluster whose config.paymaster matches this user.
+    paymaster: z
+      .object({
+        // Index of the single user that acts as paymaster. Must be < usersPerValidator.
+        userIndex: z.number().int().min(0),
+        // Synchronizer id the paymaster reports against. Must match the DedicatedSynchronizer
+        // provisioned via `cncluster vote_for_register_synchronizer` with this user as paymaster.
+        synchronizerId: z.string().min(1),
+        // Per-iteration probability of the paymaster user submitting a report instead of the
+        // usual transfer. Low values (0.01-0.1) keep paymaster activity flowing without
+        // distorting transfer-throughput metrics.
+        reportProbability: z.number().min(0).max(1).default(0.05),
+        // Synthetic bytes each report claims. Each report burns
+        // reportBytes * trafficPrice / amuletPrice CC at the Global list price; also drives
+        // the per-report PaymasterPurchaseReceipt activity magnitude.
+        reportBytes: z.number().int().min(1).default(1024),
+      })
+      .optional(),
   })
   .superRefine((c, ctx) => {
     if (c.featuredAppRights.length > c.usersPerValidator) {
@@ -78,6 +97,12 @@ export const configSchema = z
         });
       }
     });
+    if (c.paymaster !== undefined && c.paymaster.userIndex >= c.usersPerValidator) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'paymaster.userIndex must be < usersPerValidator',
+      });
+    }
   });
 
 export type Config = z.infer<typeof configSchema>;

@@ -41,6 +41,16 @@ export const LoadTesterConfigSchema = z.object({
         )
         .optional(),
       resources: K8sResourceSchema.optional(),
+      // Paymaster user configuration — see load-tester/src/settings.ts for semantics.
+      // Feature off when unset. Requires a pre-provisioned DedicatedSynchronizer on the cluster.
+      paymaster: z
+        .object({
+          userIndex: z.number().int().min(0),
+          synchronizerId: z.string().min(1),
+          reportProbability: z.number().min(0).max(1).default(0.05),
+          reportBytes: z.number().int().min(1).default(1024),
+        })
+        .optional(),
     })
     .refine(c => c.featuredUsersPerValidator === undefined || c.featuredAppRights === undefined, {
       message: 'Set at most one of featuredUsersPerValidator and featuredAppRights',
