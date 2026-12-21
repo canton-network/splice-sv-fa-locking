@@ -93,6 +93,7 @@ import DA.Action (foldrA, unless, when)
 import DA.Assert
 import DA.ContractKeys (lookupNByKey)
 import DA.Foldable (foldMap, forA_)
+import DA.Functor (void)
 import DA.List (sortOn)
 import DA.List.Total (head)
 import DA.Map qualified as Map
@@ -350,6 +351,21 @@ template GovernanceLock
       controller dso
       do governanceLock_dsoTransferImpl self this transferredAmount reason context state
 
+    nonconsuming choice GovernanceLock_DsoInformSubject : GovernanceLock_DsoInformSubjectResult
+      -- ^ Inform `governanceLockObservers` of the creation of the lock.
+      --
+      -- This is necessary to ensure the transaction that creates the lock fails if the featured app provider
+      -- is not a party registered on the decentralized synchronizer, which is a check mentioned in CIP-127.
+      --
+      -- We don't check this explicitly, but prior to canton-network/splice-sv-fa-locking#287, we checked it implicitly.
+      -- The provider was an observer of the `GovernanceLock` contract, so the transaction that creates the lock was routed
+      -- to the decentralized synchronizer. If the provider is not registered, routing fails with an `UNKNOWN_INFORMEES` error.
+      --
+      -- Now that the provider is not an observer, we've lost the implicit check. Exercising this choice restores it.
+      observer governanceLockObservers specification
+      controller dso
+      do pure GovernanceLock_DsoInformSubjectResult
+
     interface instance V1.TransferInstruction for GovernanceLock where
       view = V1.TransferInstructionView with
           originalInstructionCid = toInterfaceContractId . (fromAnyContractId @GovernanceLock) <$> originalLockCid
@@ -458,6 +474,10 @@ data GovernanceLock_DsoTransferResult
       -- ^ The transferred funds, returned to the owner of the source lock.
     meta : Metadata
       -- ^ Metadata that describes the holding changes of the choice, in particular its `tx-kind`.
+  deriving (Serializable)
+
+data GovernanceLock_DsoInformSubjectResult
+  = GovernanceLock_DsoInformSubjectResult {}
   deriving (Serializable)
 
 -- | Metadata of the result of a choice that executes a governance lock request. Its `tx-kind`
@@ -617,6 +637,11 @@ governanceLock_lockForGovernance_impl dso amount inputs fullSpecification owner 
     context
     state
     reason
+
+  -- Inform the lock's subject (the FA provider) of the lock's creation; see the choice's doc comment for more details
+  unless (null $ governanceLockObservers specification) $
+    void $ exercise lockCid GovernanceLock_DsoInformSubject
+
   pure (lock, lockCid, changeHolding)
 
 -- | Unlock `unlockAmount` of the locked funds as part of an approved unlock.
