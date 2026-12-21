@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import cats.data.NonEmptyList
 import cats.syntax.foldable.*
 import com.daml.ledger.javaapi.data.codegen.ContractId
+import com.digitalasset.canton.console.CommandFailure
 import com.digitalasset.canton.topology.PartyId
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1 as tiv1
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
@@ -617,6 +618,41 @@ class GovernanceLockIntegrationTest
                 )
               )
         }
+    }
+
+    s"Creating a featured app lock via TSv${ops.version} fails if no participant hosts the provider" taggedAs Tags.SpliceAmulet_0_1_27 in {
+      implicit env =>
+        val aliceParty = onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+        val alice = RichPartyId.local(aliceParty)
+        // A well-formed party ID that is never allocated, so no participant hosts it
+        val unhostedProvider = PartyId.tryCreate(
+          perTestCaseNameWithoutUnverified("unhosted-provider"),
+          aliceParticipant.id.namespace,
+        )
+        aliceWalletClient.tap(targetLockAmount)
+
+        // `UNKNOWN_INFORMEES` is retryable, so disable retries to fail immediately
+        withCommandRetryPolicy(_ => _ => false) {
+          loggerFactory.assertThrowsAndLogsSeq[CommandFailure](
+            ops.executeTransfer(
+              aliceParticipant,
+              NonEmptyList.one(alice),
+              GovernanceLockUtil.lockManagerParty,
+              targetLockAmount,
+              description = Some(
+                makeInputLockMemo(
+                  CreateLock,
+                  GovernanceLockUtil.LockKind.FeaturedApp,
+                  unhostedProvider.toProtoPrimitive,
+                )(LockControllers())
+              ),
+              wait = false,
+            ),
+            // The provider is a choice observer of `GovernanceLock_DsoInformSubject`, so routing fails
+            entries => forAtLeast(1, entries)(_.errorMessage should include("UNKNOWN_INFORMEES")),
+          )
+        }
+        governanceLocksFor(aliceParticipant, alice.partyId) shouldBe empty
     }
   }
 
