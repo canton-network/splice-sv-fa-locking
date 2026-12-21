@@ -16,6 +16,8 @@ import org.lfdecentralizedtrust.splice.store.{HistoryMetrics, StoreTestBase, Upd
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingRequirement
 import org.lfdecentralizedtrust.splice.store.db.{AcsJdbcTypes, SplicePostgresTest}
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
+import slick.dbio.DBIO
+import slick.jdbc.PostgresProfile.api.jdbcActionExtensionMethods
 
 import java.util.concurrent.atomic.AtomicLong
 import scala.concurrent.Future
@@ -209,6 +211,79 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
+    "fail assertCompleteActivity when the extras meta row is present but the extra side is incomplete" in {
+      // Guards the aggregation: once the extras pipeline has written a
+      // meta row, the precondition must refuse rounds where only the app
+      // side has caught up. Without the extras row the combined fallback
+      // gives app-only semantics; inserting the extras row here pins the
+      // post-switchover behavior.
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          4L,
+          Some(5L),
+        )
+        result <- metaStore.assertCompleteActivity(8L).failed
+      } yield {
+        result.getMessage should include("Incomplete app activity")
+        result.getMessage should include(
+          "extra: earliest_ingested_round=Some(4), last_archived_round=Some(5)"
+        )
+      }
+    }
+
+    "fail assertCompleteActivity on a pre-extras round when the extras side started late" in {
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          8L,
+          Some(10L),
+        )
+        result <- metaStore.assertCompleteActivity(7L).failed
+      } yield {
+        result.getMessage should include("Incomplete app activity")
+        result.getMessage should include(
+          "extra: earliest_ingested_round=Some(8), last_archived_round=Some(10)"
+        )
+      }
+    }
+
+    "pass assertCompleteActivity on fully-archived rounds when the extras side started late" in {
+      // Positive branch of the combine with both rows present: with app
+      // (4, 10) and extras (8, 10), merged earliest_complete = max(4,8)+1 = 9
+      // and latest_complete = min(10,10) = 10.
+      for {
+        metaStore <- newStores()
+        _ <- metaStore.insertAppActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(100L),
+          4L,
+          Some(10L),
+        )
+        _ <- metaStore.insertExtraActivityRecordMetaForTesting(
+          CantonTimestamp.ofEpochMicro(200L),
+          8L,
+          Some(10L),
+        )
+        _ <- metaStore.assertCompleteActivity(9L)
+        _ <- metaStore.assertCompleteActivity(10L)
+        tooEarly <- metaStore.assertCompleteActivity(8L).failed
+      } yield {
+        tooEarly.getMessage should include("Incomplete app activity")
+      }
+    }
+
     "report CannotProvide for ingestionStatusForRound when either side does" in {
       for {
         metaStore <- newStores()
@@ -358,6 +433,34 @@ class DbActivityRecordMetaStoreTest
         loaded <- metaStore.lookupExtraActivityRecordMeta()
       } yield {
         result shouldBe DbActivityRecordMetaStore.InsertMeta
+        loaded.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(200L)
+      }
+    }
+
+    "keep appMetaChecked false when the ensure transaction rolls back" in {
+      // Pins the post-commit hook contract: the flag must NOT be set from
+      // inside the DBIO. If a tx that ran ensureAppMetaDBIO rolls back, no
+      // row is written AND the flag stays false so the next batch retries.
+      for {
+        metaStore <- newStores()
+        failure <- futureUnlessShutdownToFuture(
+          storage.underlying.queryAndUpdate(
+            metaStore
+              .ensureAppMetaDBIO((CantonTimestamp.ofEpochMicro(100L), 4L))
+              .andThen(DBIO.failed(new RuntimeException("test rollback")))
+              .transactionally,
+            "test.ensureAppMeta.rollback",
+          )
+        ).failed
+        result <- runEnsureAppMeta(metaStore, (CantonTimestamp.ofEpochMicro(200L), 5L))
+        loaded <- metaStore.lookupAppActivityRecordMeta(
+          metaStore.ingestionVersions.code,
+          metaStore.ingestionVersions.user,
+        )
+      } yield {
+        failure.getMessage should include("test rollback")
+        result shouldBe DbActivityRecordMetaStore.InsertMeta
+        loaded.value.earliestIngestedRound shouldBe 5L
         loaded.value.startedIngestingAt shouldBe CantonTimestamp.ofEpochMicro(200L)
       }
     }
@@ -656,6 +759,18 @@ class DbActivityRecordMetaStoreTest
       storage.underlying.queryAndUpdate(
         metaStore.ensureExtraMetaDBIO(ingestionStart, lastArchivedRoundO),
         "test.ensureExtraMeta",
+      )
+    )
+
+  private def runEnsureAppMeta(
+      metaStore: DbActivityRecordMetaStore,
+      ingestionStart: (CantonTimestamp, Long),
+      lastArchivedRoundO: Option[Long] = None,
+  ): Future[DbActivityRecordMetaStore.MetaCheckResult] =
+    futureUnlessShutdownToFuture(
+      storage.underlying.queryAndUpdate(
+        metaStore.ensureAppMetaDBIO(ingestionStart, lastArchivedRoundO),
+        "test.ensureAppMeta",
       )
     )
 
