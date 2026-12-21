@@ -8,6 +8,7 @@ import { logInUser } from '../client/auth0/helpers';
 import { encodeJwtHmac256 } from '../client/jwt';
 import {
   doIfOnboarded,
+  doPaymasterTrafficReport,
   sendAndWaitForTransferOffer,
   waitForBalance,
 } from '../client/validator/helpers';
@@ -95,7 +96,7 @@ export function setup(): ValidatorConf[] {
 }
 
 export default function (data: ValidatorConf[]): void {
-  const { adminClient, senderClient, recipientClient } = pickTwoRandomUsers(data);
+  const { adminClient, senderClient, recipientClient, senderIndex } = pickTwoRandomUsers(data);
 
   // Track the admin's balance on non-devnet to send out top-up alerts
   if (!settings.isDevNet) {
@@ -103,6 +104,18 @@ export default function (data: ValidatorConf[]): void {
     if (adminBalance) {
       validatorOperatorBalance.add(BigNumber(adminBalance.effective_unlocked_qty).toNumber());
     }
+  }
+
+  const paymaster = settings.paymaster;
+  if (
+    paymaster !== undefined &&
+    paymaster.userIndex === senderIndex &&
+    Math.random() < paymaster.reportProbability
+  ) {
+    doIfOnboarded(senderClient, () => {
+      doPaymasterTrafficReport(senderClient, paymaster.synchronizerId, paymaster.reportBytes);
+    });
+    return;
   }
 
   doIfOnboarded(recipientClient, () => {
