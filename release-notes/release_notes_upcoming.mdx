@@ -266,6 +266,11 @@
         - Add the `ExternalPartyAmuletRules_MintSvRewardsIntoLock` choice, which the lock owner uses to mint
           their SV reward coupons into an SV lock. It creates the lock if none exists, unless `requireExistingLock` is set.
 
+        - Add the `sv-reward-coupon-percentage` memo key to the `create-lock` Token Standard transfer request,
+          which the lock owner uses to mint their SV reward coupons into an SV lock through the `TransferFactory`.
+          The key sets the share to lock, and the transfer amount must be 0.0. The registry adds the coupons
+          and the mining rounds to the choice context in the `sv-reward-coupons`, `open-round` and `issuing-rounds` entries.
+
         - Add the `MintingDelegation_MintSvRewardsIntoLock` choice, which a minting delegate uses to mint the SV reward coupons
           of the beneficiary into an existing SV lock of the beneficiary.
 

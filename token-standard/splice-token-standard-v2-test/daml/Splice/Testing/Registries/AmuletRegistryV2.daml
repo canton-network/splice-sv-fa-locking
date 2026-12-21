@@ -281,15 +281,18 @@ registryApi_getTransferFactory registry arg = do
     (TSU.regularAccountOwner arg.transfer.receiver)
     externalPartyConfigState.governanceLockConfig
     arg.transfer.meta
-  let governanceLockTarget = case governanceLockRequest of
-        Left _ -> None
-        Right (GLR_CreateGovernanceLock _fullSpec) -> None
-        Right (GLR_UnlockGovernanceLock target _unlockAmount _vestingStartTime) -> Some target
-        Right (GLR_TransferLock source _newOwner _newControllers _transferAmount) -> Some source
-        Right (GLR_WithdrawVestingLock target _vestedUntilTime) -> Some target
-        Right (GLR_SubstituteLock target _newControllers) -> Some target
+  (governanceLockTarget, governanceLockExtraC) <- case governanceLockRequest of
+    Left _ -> pure (None, None)
+    Right (GLR_CreateGovernanceLock _fullSpec svRewardCouponPercentage) -> do
+      svRewardCouponsC <- forA svRewardCouponPercentage \_ ->
+        getSvRewardCouponsContext registry (TSU.regularAccountOwner arg.transfer.sender)
+      pure (None, svRewardCouponsC)
+    Right (GLR_UnlockGovernanceLock target _unlockAmount _vestingStartTime) -> pure (Some target, None)
+    Right (GLR_TransferLock source _newOwner _newControllers _transferAmount) -> pure (Some source, None)
+    Right (GLR_WithdrawVestingLock target _vestedUntilTime) -> pure (Some target, None)
+    Right (GLR_SubstituteLock target _newControllers) -> pure (Some target, None)
   tryGovernanceLockC <- forA governanceLockTarget (registryApi_tryGovernanceLockDisclosures registry)
-  let governanceLockC = case tryGovernanceLockC of
+  let governanceLockC = fold governanceLockExtraC <> case tryGovernanceLockC of
         None -> mempty
         Some (Left _) -> mempty
         Some (Right ctx) -> ctx
@@ -546,6 +549,23 @@ getOpenRoundContext registry = do
     choiceContext = mkAmuletContext $ TextMap.fromList
         [(openRoundContextKey, AV_ContractId $ coerceContractId openRoundCid)]
     disclosures = openRoundD
+
+-- | The SV reward coupons of `beneficiary` whose round is issuing, and the mining rounds to mint them with.
+getSvRewardCouponsContext : AmuletRegistry -> Party -> Script OpenApiChoiceContext
+getSvRewardCouponsContext registry beneficiary = do
+  now <- getTime
+  issuingRounds <- queryFilter @IssuingMiningRound registry.dso (\r -> r.opensAt <= now)
+  let issuingRoundNumbers = map (\(_, r) -> r.round) issuingRounds
+  coupons <- queryFilter @SvRewardCoupon registry.dso
+    (\c -> c.beneficiary == beneficiary && c.round `elem` issuingRoundNumbers)
+  issuingRoundsD <- fold <$> forA issuingRounds (\(cid, _) -> queryDisclosure' @IssuingMiningRound registry.dso cid)
+  openRoundC <- getOpenRoundContext registry
+  pure $ openRoundC <> OpenApiChoiceContext with
+    choiceContext = mkAmuletContext $ TextMap.fromList
+      [ (svRewardCouponsContextKey, toAnyValue (map fst coupons))
+      , (issuingRoundsContextKey, toAnyValue (map fst issuingRounds))
+      ]
+    disclosures = issuingRoundsD
 
 getFeaturedAppRightContext : AmuletRegistry -> Party -> Script OpenApiChoiceContext
 getFeaturedAppRightContext registry provider = do

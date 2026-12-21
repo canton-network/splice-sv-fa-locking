@@ -463,12 +463,8 @@ errorIfLeft (Left e) = assertFail $ "Expected success, but failed with " <> show
 errorIfLeft (Right e) = pure e
 
 -- | The TSv1 memo of a lock request. A wallet sets it as the transfer reason.
-tsv1RequestMemo : GovernanceLockRequestTag -> GovernanceLockSpecification -> Text
-tsv1RequestMemo request spec = tsv1RequestMemo' request spec []
-
--- | The TSv1 memo of a lock request, with extra metadata entries.
-tsv1RequestMemo' : GovernanceLockRequestTag -> GovernanceLockSpecification -> [(Text, Text)] -> Text
-tsv1RequestMemo' request spec extraEntries =
+tsv1RequestMemo : GovernanceLockRequestTag -> GovernanceLockSpecification -> [(Text, Text)] -> Text
+tsv1RequestMemo request spec extraEntries =
   let (tag, subject) = governanceLockKindToTagAndSubject (governanceLockKind spec)
       controllers = case spec of
         GLS_FullLock (FullLockSpecification _kind controllers) -> controllers
@@ -506,6 +502,14 @@ data LockTransferArgs = LockTransferArgs with
 -- `result` is the token standard transfer result, i.e. `V1/V2.TransferInstructionResult`
 -- `transfer` is the token standard transfer, i.e. `V1/V2.Transfer`
 data GovernanceLockOperations iface result transfer = GovernanceLockOperations with
+  governanceLock'
+    :  TestEnvRegistries
+    -> Party
+    -> Decimal
+    -> GovernanceLockSpecification
+    -> [(Text, Text)]
+    -> Script (Either SubmitError (ContractId GovernanceLock, [ContractId V1.Holding]))
+    -- ^ The new lock and the sender's change
   governanceLock
     :  TestEnvRegistries
     -> Party
@@ -563,6 +567,7 @@ data GovernanceLockOperations iface result transfer = GovernanceLockOperations w
 
 tsv1Operations : GovernanceLockOperations V1.TransferInstruction V1.TransferInstructionResult V1.Transfer
 tsv1Operations = GovernanceLockOperations with
+    governanceLock'
     governanceLock
     optGovernanceUnlock'
     optGovernanceUnlock
@@ -583,16 +588,18 @@ tsv1Operations = GovernanceLockOperations with
       V1.TransferInstructionResult_Failed -> pure result.senderChangeCids
       output -> fail $ "Expected TransferInstructionResult_Failed, got " <> show output
   where
-    governanceLock env owner amount spec = do
+    governanceLock' env owner amount spec extraEntries = do
       now <- getTime
-      result <- submitTSv1Request env.registries env.registry owner amount (tsv1RequestMemo GLRT_CreateLock spec) now
-      pure $ fromSomeNote "Expected a pending governance lock" . extractPendingGovernanceLock <$> result
+      result <- submitTSv1Request env.registries env.registry owner amount (tsv1RequestMemo GLRT_CreateLock spec extraEntries) now
+      pure $ (\r -> (fromSomeNote "Expected a pending governance lock" $ extractPendingGovernanceLock r, r.senderChangeCids)) <$> result
+
+    governanceLock env owner amount spec = fmap fst <$> governanceLock' env owner amount spec []
 
     optGovernanceUnlock' env cid actor memoEntries =
       unlockAndExtractResult env.registry.instrumentId.admin cid extractPendingGovernanceLock do
         Some lock <- queryContractId env.registry.instrumentId.admin cid
         request <- lockRequestV1 env.registry actor 0.0
-          (tsv1RequestMemo' GLRT_UnlockAndStartVesting lock.specification memoEntries)
+          (tsv1RequestMemo GLRT_UnlockAndStartVesting lock.specification memoEntries)
         submitLockRequestV1' env.registries actor request
     optGovernanceUnlock env cid actor memoEntries = fmap fst3 <$> optGovernanceUnlock' env cid actor memoEntries
     governanceUnlock env cid actor memoEntries = ((<$>) fromSome) <$> optGovernanceUnlock env cid actor memoEntries
@@ -601,7 +608,7 @@ tsv1Operations = GovernanceLockOperations with
       Some lock <- queryContractId env.registriesEnv.amuletV2.instrumentId.admin cid
       times <- requireVestingLock lock.specification
       request <- lockRequestV1 env.registriesEnv.amuletV2 actor 0.0
-        (tsv1RequestMemo' GLRT_WithdrawVestedFunds lock.specification
+        (tsv1RequestMemo GLRT_WithdrawVestedFunds lock.specification
           (vestingLockMemoEntries times.vestingPeriod times.endTime <> memoEntries))
       fmap extractPendingGovernanceLock <$> submitLockRequestV1' env.registries actor request
 
@@ -613,7 +620,7 @@ tsv1Operations = GovernanceLockOperations with
     proposeTransfer' env proposers transfer map = do
       unless (length proposers == 1) $ assertFail $ "TSv1 only supports one transfer proposer, got: " <> show proposers
       let proposer = List.head proposers
-          memo = tsv1RequestMemo' GLRT_TransferLock transfer.source.specification $
+          memo = tsv1RequestMemo GLRT_TransferLock transfer.source.specification $
             [ (newLockOwnerMemoKey, partyToText transfer.receiver)
             , (transferAmountMemoKey, show transfer.amount)
             ] <> lockTargetMemoEntries transfer.source.specification <> transfer.extraMemoEntries
@@ -638,6 +645,7 @@ tsv1Operations = GovernanceLockOperations with
 
 tsv2Operations : GovernanceLockOperations V2.TransferInstruction V2.TransferInstructionResult V2.Transfer
 tsv2Operations = GovernanceLockOperations with
+    governanceLock'
     governanceLock
     optGovernanceUnlock'
     optGovernanceUnlock
@@ -658,16 +666,18 @@ tsv2Operations = GovernanceLockOperations with
       V2.TransferInstructionResult_Failed -> pure $ fmap downcast result.senderChangeCids
       output -> fail $ "Expected TransferInstructionResult_Failed, got " <> show output
   where
-    governanceLock env owner amount spec = do
+    governanceLock' env owner amount spec extraEntries = do
       now <- getTime
-      result <- submitTSv2Request env.registries env.registry owner [owner] amount (tsv1RequestMemo GLRT_CreateLock spec) now
-      pure $ fromSomeNote "Expected a pending governance lock" . extractPendingGovernanceLock <$> result
+      result <- submitTSv2Request env.registries env.registry owner [owner] amount (tsv1RequestMemo GLRT_CreateLock spec extraEntries) now
+      pure $ (\r -> (fromSomeNote "Expected a pending governance lock" $ extractPendingGovernanceLock r, fmap (downcast : ContractId V2.Holding -> ContractId V1.Holding) r.senderChangeCids)) <$> result
+
+    governanceLock env owner amount spec = fmap fst <$> governanceLock' env owner amount spec []
 
     optGovernanceUnlock' env cid actor memoEntries =
       unlockAndExtractResult env.registry.instrumentId.admin cid extractPendingGovernanceLock do
         Some lock <- queryContractId env.registry.instrumentId.admin cid
         request <- lockRequestV2 env.registry actor 0.0
-          (tsv1RequestMemo' GLRT_UnlockAndStartVesting lock.specification memoEntries)
+          (tsv1RequestMemo GLRT_UnlockAndStartVesting lock.specification memoEntries)
         submitLockRequestV2 env.registries [actor] request
 
     optGovernanceUnlock env cid actor memoEntries = fmap fst3 <$> optGovernanceUnlock' env cid actor memoEntries
@@ -677,7 +687,7 @@ tsv2Operations = GovernanceLockOperations with
       Some lock <- queryContractId env.registriesEnv.amuletV2.instrumentId.admin cid
       times <- requireVestingLock lock.specification
       request <- lockRequestV2 env.registriesEnv.amuletV2 actor 0.0
-        (tsv1RequestMemo' GLRT_WithdrawVestedFunds lock.specification
+        (tsv1RequestMemo GLRT_WithdrawVestedFunds lock.specification
           (vestingLockMemoEntries times.vestingPeriod times.endTime <> memoEntries))
       fmap extractPendingGovernanceLock <$> submitLockRequestV2 env.registries [actor] request
 
@@ -686,7 +696,7 @@ tsv2Operations = GovernanceLockOperations with
       submitTSv2Request env.registries env.registry owner proposers amount (substitutionMemo target extraMemoEntries) requestedAt
 
     proposeTransfer' env proposers transfer map = do
-      let memo = tsv1RequestMemo' GLRT_TransferLock transfer.source.specification $
+      let memo = tsv1RequestMemo GLRT_TransferLock transfer.source.specification $
             [ (newLockOwnerMemoKey, partyToText transfer.receiver)
             , (transferAmountMemoKey, show transfer.amount)
             ] <> lockTargetMemoEntries transfer.source.specification <> transfer.extraMemoEntries
@@ -897,5 +907,5 @@ targetLockOwnerMemoEntries target = [(targetLockOwnerMemoKey, partyToText target
 -- | The memo of a request to substitute a lock.
 substitutionMemo : GovernanceLockKey -> [(Text, Text)] -> Text
 substitutionMemo target extraEntries =
-  tsv1RequestMemo' GLRT_SubstituteLock target.specification $
+  tsv1RequestMemo GLRT_SubstituteLock target.specification $
     targetLockOwnerMemoEntries target <> lockTargetMemoEntries target.specification <> extraEntries

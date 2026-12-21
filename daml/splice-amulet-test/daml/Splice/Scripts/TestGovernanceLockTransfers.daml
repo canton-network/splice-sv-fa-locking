@@ -219,7 +219,7 @@ testLockTransfer_failures ops = do
   expectFailureContaining (missingMemoKeyMessage newLockOwnerMemoKey) =<<
     ops.proposeTransfer' (testEnvRegistries env) [alice] transfer \r -> r with
       meta = reasonToMeta
-        (tsv1RequestMemo' GLRT_TransferLock lock.specification [(transferAmountMemoKey, "40000.0")])
+        (tsv1RequestMemo GLRT_TransferLock lock.specification [(transferAmountMemoKey, "40000.0")])
         emptyMetadata
 
   -- A source vesting lock that has fully vested cannot be transferred.
