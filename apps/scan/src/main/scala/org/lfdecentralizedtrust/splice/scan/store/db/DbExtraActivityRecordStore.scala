@@ -4,6 +4,8 @@
 package org.lfdecentralizedtrust.splice.scan.store.db
 
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
+import org.lfdecentralizedtrust.splice.scan.store.db.DbActivityRecordMetaStore.MetaCheckResult
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
@@ -37,6 +39,8 @@ object DbExtraActivityRecordStore {
   def apply(
       storeDescriptor: org.lfdecentralizedtrust.splice.store.db.StoreDescriptor,
       storage: DbStorage,
+      isFirstSv: Boolean,
+      initialRound: Long,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       ec: ExecutionContext,
@@ -45,7 +49,9 @@ object DbExtraActivityRecordStore {
   ): Future[DbExtraActivityRecordStore] =
     org.lfdecentralizedtrust.splice.store.db.StoreDescriptorStore
       .getStoreIdForDescriptor(storeDescriptor, storage)
-      .map(storeId => new DbExtraActivityRecordStore(storage, storeId, loggerFactory))
+      .map(storeId =>
+        new DbExtraActivityRecordStore(storage, storeId, isFirstSv, initialRound, loggerFactory)
+      )
 }
 
 /** Row store for extra-activity records contributed by
@@ -55,6 +61,8 @@ object DbExtraActivityRecordStore {
 class DbExtraActivityRecordStore private (
     storage: DbStorage,
     val storeId: Int,
+    isFirstSv: Boolean,
+    initialRound: Long,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit
     ec: ExecutionContext

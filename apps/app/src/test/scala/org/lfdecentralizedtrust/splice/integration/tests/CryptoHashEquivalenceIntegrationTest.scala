@@ -165,7 +165,14 @@ class CryptoHashEquivalenceIntegrationTest extends IntegrationTest with WalletTe
         .initialize(mockLedgerConnection(env.environment.clock.now))
         .futureValue
       val extraActivityRecordStore =
-        ScanExtraActivityRecordStore(svParty, participantId, storage, loggerFactory).futureValue
+        ScanExtraActivityRecordStore(
+          svParty,
+          participantId,
+          storage,
+          isFirstSv = false,
+          initialRound = 0L,
+          loggerFactory,
+        ).futureValue
       val metaStore = new DbActivityRecordMetaStore(
         storage,
         updateHistory,

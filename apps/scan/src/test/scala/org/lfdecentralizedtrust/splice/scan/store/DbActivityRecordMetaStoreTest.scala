@@ -724,6 +724,8 @@ class DbActivityRecordMetaStoreTest
         dsoParty,
         participantId,
         storage,
+        isFirstSv,
+        initialRound = 0L,
         loggerFactory,
       )
     } yield new DbActivityRecordMetaStore(

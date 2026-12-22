@@ -125,6 +125,8 @@ class VerdictStoreIngestionPerformanceTest(
         dsoParty,
         mkParticipantId(this.getClass.getSimpleName),
         storage,
+        isFirstSv = false,
+        initialRound = 0L,
         loggerFactory,
       )
     } yield {

@@ -1777,6 +1777,8 @@ class DbScanAppRewardsStoreTest
         dsoParty,
         participantId,
         storage.underlying,
+        isFirstSv,
+        initialRound = 0L,
         loggerFactory,
       )
     } yield {

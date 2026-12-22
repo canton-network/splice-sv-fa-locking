@@ -430,6 +430,8 @@ class ScanApp(
         dsoParty,
         participantId,
         storage,
+        config.isFirstSv,
+        initialRound.toLong,
         loggerFactory,
       )
       activityRecordMetaStore = new DbActivityRecordMetaStore(
