@@ -19,10 +19,12 @@ import scala.concurrent.{ExecutionContext, Future}
 /** A cache over the as-of lookups used during app-activity computation.
   * All other methods are forwarded to the underlying store.
   *
-  * Each as-of cache keeps the results of the last two distinct queries; older
-  * entries are evicted. This keeps in memory the data for at most two open
-  * rounds while calculating activity records for a batch of verdicts, since
-  * verdicts are processed in monotonically increasing time order.
+  * Each as-of cache holds the results of the last three distinct queries; older entries are evicted.
+  *
+  * The cache is shared by two ingestion services, verdict ingestion and extra-activity ingestion.
+  * Each processes batches in increasing time order, so at any moment it needs the as-of results
+  * for at most two distinct open rounds. A size of two would let one service evict entries the
+  * other still needs. A size of three leaves room for both to work without evicting each other.
   */
 class CachingScanRewardsReferenceStore private[splice] (
     store: ScanRewardsReferenceStore,
@@ -42,7 +44,7 @@ class CachingScanRewardsReferenceStore private[splice] (
       ScanRewardsReferenceStore.FeaturedAppParties,
     ](
       Scaffeine()
-        .maximumSize(2L),
+        .maximumSize(3L),
       loader = implicit tc => asOf => store.lookupFeaturedAppPartiesAsOf(asOf),
     )(logger, "featuredAppPartiesAsOf")
 
@@ -50,7 +52,7 @@ class CachingScanRewardsReferenceStore private[splice] (
       : ScaffeineCache.TracedAsyncLoadingCache[Future, CantonTimestamp, Option[DsoRules]] =
     ScaffeineCache.buildTracedAsync[Future, CantonTimestamp, Option[DsoRules]](
       Scaffeine()
-        .maximumSize(2L),
+        .maximumSize(3L),
       loader = implicit tc => asOf => store.lookupDsoRulesAsOf(asOf),
     )(logger, "dsoRulesAsOf")
 
