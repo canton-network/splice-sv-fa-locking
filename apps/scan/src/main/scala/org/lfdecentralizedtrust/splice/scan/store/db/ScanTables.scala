@@ -63,6 +63,7 @@ object ScanTables extends AcsTables {
       governanceLockType: Option[String] = None,
       governanceLockSubject: Option[String] = None,
       registeredSynchronizerId: Option[SynchronizerId] = None,
+      svRewardCouponBeneficiary: Option[PartyId] = None,
   ) extends AcsRowData.AcsRowDataFromContract {
     override def indexColumns: Seq[(String, IndexColumnValue[?])] = Seq(
       ScanAcsStoreRowData.IndexColumns.round -> round,
@@ -85,6 +86,7 @@ object ScanTables extends AcsTables {
       ScanAcsStoreRowData.IndexColumns.governance_lock_type -> governanceLockType,
       ScanAcsStoreRowData.IndexColumns.governance_lock_subject -> governanceLockSubject,
       ScanAcsStoreRowData.IndexColumns.registered_synchronizer_id -> registeredSynchronizerId,
+      ScanAcsStoreRowData.IndexColumns.sv_reward_coupon_beneficiary -> svRewardCouponBeneficiary,
     )
   }
 
@@ -114,6 +116,7 @@ object ScanTables extends AcsTables {
       val governance_lock_type = "governance_lock_type"
       val governance_lock_subject = "governance_lock_subject"
       val registered_synchronizer_id = "registered_synchronizer_id"
+      val sv_reward_coupon_beneficiary = "sv_reward_coupon_beneficiary"
       val All = Seq(
         round,
         validator,
@@ -135,6 +138,7 @@ object ScanTables extends AcsTables {
         governance_lock_type,
         governance_lock_subject,
         registered_synchronizer_id,
+        sv_reward_coupon_beneficiary,
       )
     }
   }

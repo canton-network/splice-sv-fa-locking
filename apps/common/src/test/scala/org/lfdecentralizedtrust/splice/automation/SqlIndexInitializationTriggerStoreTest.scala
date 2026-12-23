@@ -54,6 +54,7 @@ class SqlIndexInitializationTriggerStoreTest
     "dso_acs_store_sid_mid_glt_glsh",
     "scan_acs_store_sid_mid_glt_glsh",
     "scan_acs_store_sid_mid_pn_tid_rsi",
+    "scan_acs_store_sid_mid_srcb_r",
     "dso_acs_store_sid_mid_pn_tid_mtd",
     "dso_acs_store_sid_mid_pn_tid_farp",
   )

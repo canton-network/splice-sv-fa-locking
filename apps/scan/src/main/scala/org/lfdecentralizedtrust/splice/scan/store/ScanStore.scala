@@ -220,6 +220,19 @@ trait ScanStore
     splice.governancelock.GovernanceLock,
   ]]]
 
+  /** Lists the active `SvRewardCoupon`s of the beneficiary from the given
+    * rounds, oldest round first, then by contract id within a round. Only
+    * coupons created after Scan started ingesting them are found.
+    */
+  def listSvRewardCouponsByBeneficiary(
+      beneficiary: PartyId,
+      rounds: Seq[Long],
+      limit: Limit,
+  )(implicit tc: TraceContext): Future[Seq[ContractWithState[
+    splice.amulet.SvRewardCoupon.ContractId,
+    splice.amulet.SvRewardCoupon,
+  ]]]
+
   /** The registration of the dedicated synchronizer with the given id, if there is one. Nothing
     * on the ledger makes a registration unique for its synchronizer id: by convention the SVs
     * register a synchronizer at most once. With several, this returns the most recently created
@@ -357,6 +370,15 @@ object ScanStore {
         },
         mkFilter(splice.amulet.RewardCouponV2.COMPANION)(co => co.payload.dso == dso) { contract =>
           ScanAcsStoreRowData(contract)
+        },
+        // For the choice context of governance lock top-ups with SV rewards
+        mkFilter(splice.amulet.SvRewardCoupon.COMPANION)(co => co.payload.dso == dso) { contract =>
+          ScanAcsStoreRowData(
+            contract = contract,
+            round = Some(contract.payload.round.number),
+            svRewardCouponBeneficiary =
+              Some(PartyId.tryFromProtoPrimitive(contract.payload.beneficiary)),
+          )
         },
         mkFilter(splice.amulet.Amulet.COMPANION)(co => co.payload.dso == dso) { contract =>
           ScanAcsStoreRowData(

@@ -426,6 +426,53 @@ abstract class ScanStoreTest
       }
     }
 
+    "listSvRewardCouponsByBeneficiary" should {
+      val owner = userParty(1)
+      val sv = userParty(2)
+
+      def listCoupons(store: ScanStore, rounds: Seq[Long], limit: Int) =
+        store
+          .listSvRewardCouponsByBeneficiary(
+            owner,
+            rounds,
+            PageLimit.tryCreate(limit),
+          )
+          .futureValue
+          .map(_.contract.contractId)
+
+      "return the beneficiary's coupons by round and contract id" in {
+        val round3 = svRewardCoupon(3, sv, owner, 10)
+        val round1 = svRewardCoupon(1, sv, owner, 10)
+        // A higher contract id than round1, but ingested first
+        val round1Later = svRewardCoupon(1, sv, owner, 10)
+        val round2 = svRewardCoupon(2, sv, owner, 10)
+        val round5 = svRewardCoupon(5, sv, owner, 10)
+        val otherBeneficiary = svRewardCoupon(1, sv, userParty(3), 10)
+        val archived = svRewardCoupon(2, sv, owner, 10)
+        for {
+          store <- mkStore()
+          _ <- MonadUtil.sequentialTraverse(
+            Seq(
+              round3,
+              round1Later,
+              round1,
+              round2,
+              round5,
+              otherBeneficiary,
+              archived,
+            )
+          )(dummyDomain.create(_)(store.multiDomainAcsStore))
+          _ <- dummyDomain.archive(archived)(store.multiDomainAcsStore)
+        } yield {
+          listCoupons(store, Seq(1L, 2L, 3L), 10) shouldBe
+            Seq(round1, round1Later, round2, round3).map(_.contractId)
+          listCoupons(store, Seq(1L, 2L, 3L), 3) shouldBe
+            Seq(round1, round1Later, round2).map(_.contractId)
+          listCoupons(store, Seq.empty, 10) shouldBe empty
+        }
+      }
+    }
+
     def mkTransferInstructionHandler(store: ScanStore) =
       new HttpTokenStandardTransferInstructionHandler(
         store,

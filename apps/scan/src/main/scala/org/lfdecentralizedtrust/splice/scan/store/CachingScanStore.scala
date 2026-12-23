@@ -9,7 +9,7 @@ import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.topology.{PartyId, SynchronizerId}
 import com.digitalasset.canton.tracing.TraceContext
 import com.github.blemale.scaffeine.Scaffeine
-import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{FeaturedAppRight, SvRewardCoupon}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules,
   TransferPreapproval,
@@ -179,6 +179,15 @@ class CachingScanStore(
       tc: TraceContext
   ): Future[Seq[ContractWithState[GovernanceLock.ContractId, GovernanceLock]]] =
     store.listGovernanceLocksByKey(key, limit)
+
+  override def listSvRewardCouponsByBeneficiary(
+      beneficiary: PartyId,
+      rounds: Seq[Long],
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[ContractWithState[SvRewardCoupon.ContractId, SvRewardCoupon]]] =
+    store.listSvRewardCouponsByBeneficiary(beneficiary, rounds, limit)
 
   override def lookupDedicatedSynchronizer(synchronizerId: SynchronizerId)(implicit
       tc: TraceContext
