@@ -34,6 +34,7 @@ org.lfdecentralizedtrust.splice.scan.admin.http.UpdateHistoryOmitNullStringCompl
 org.lfdecentralizedtrust.splice.scan.automation.AcsSnapshotTriggerTest
 org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTriggerStoreTest
 org.lfdecentralizedtrust.splice.scan.automation.PruneUpdateHistoryTriggerTest
+org.lfdecentralizedtrust.splice.scan.automation.ScanExtraActivityIngestionServiceTest
 org.lfdecentralizedtrust.splice.scan.automation.ScanHistoryStartTriggerTest
 org.lfdecentralizedtrust.splice.scan.automation.ScanVerdictIngestionServiceTest
 org.lfdecentralizedtrust.splice.scan.config.ScanStorageConfigTest

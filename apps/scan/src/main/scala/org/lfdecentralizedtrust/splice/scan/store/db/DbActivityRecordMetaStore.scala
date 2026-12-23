@@ -450,7 +450,7 @@ class DbActivityRecordMetaStore(
       )
     )
 
-  private[store] def lookupExtraActivityRecordMeta()(implicit
+  private[scan] def lookupExtraActivityRecordMeta()(implicit
       tc: TraceContext
   ): Future[Option[ExtraActivityRecordMetaT]] =
     runQuerySingle(

@@ -17,10 +17,17 @@ object SwitchOverTimes {
     */
   val UseCip104AmendedCalculationAfter = "cip-104/use-amended-calculation-after"
 
+  /** Extra activity recorded through `ActivityRecorder_DsoRecordActivity` is ingested by scan
+    * for rounds opening at or after this time.
+    * Without this switch-over time all extra activity is dropped.
+    */
+  val EnableExtraActivityAfter = "cip-104/enable-extra-activity-after"
+
   /** The default switch-over times used when founding a new DSO. */
   val defaultSvOperationsSwitchOverTimes: Map[String, CantonTimestamp] = Map(
     NoFeaturedAppChoiceContext -> CantonTimestamp.MinValue,
     UseCip104AmendedCalculationAfter -> CantonTimestamp.MinValue,
+    EnableExtraActivityAfter -> CantonTimestamp.MinValue,
   )
 
   private def hasSwitchedOverAsOf(
