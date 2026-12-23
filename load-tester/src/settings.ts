@@ -63,7 +63,9 @@ export const configSchema = z
     // DedicatedSynchronizer on the cluster whose config.paymaster matches this user.
     paymaster: z
       .object({
-        // Index of the single user that acts as paymaster. Must be < usersPerValidator.
+        // Index into validators[0].userTokens for the paymaster user. Must be
+        // < usersPerValidator. Scope choice: one paymaster per deployment,
+        // always on validators[0]; multiple paymasters are not modeled.
         userIndex: z.number().int().min(0),
         // Synchronizer id the paymaster reports against. Must match the DedicatedSynchronizer
         // provisioned via `cncluster vote_for_register_synchronizer` with this user as paymaster.

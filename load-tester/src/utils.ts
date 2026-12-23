@@ -43,7 +43,6 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
   adminClient: ValidatorClient;
   senderClient: ValidatorClient;
   recipientClient: ValidatorClient;
-  senderIndex: number;
 } {
   if (validators.length > 1) {
     // Pick two random available validators
@@ -74,7 +73,7 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
       recipientFeatured,
     );
 
-    return { adminClient, senderClient, recipientClient, senderIndex };
+    return { adminClient, senderClient, recipientClient };
   } else {
     const validatorConf: ValidatorConf = validators[0];
     const { adminToken, walletBaseUrl, userTokens } = validatorConf;
@@ -92,8 +91,20 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
     const senderClient = new ValidatorClient(walletBaseUrl, senderToken, senderFeatured);
     const recipientClient = new ValidatorClient(walletBaseUrl, recipientToken, recipientFeatured);
 
-    return { adminClient, senderClient, recipientClient, senderIndex };
+    return { adminClient, senderClient, recipientClient };
   }
+}
+
+// Builds the paymaster user's client. By scope choice the paymaster user is
+// always on validators[0]; see paymaster.userIndex in settings.ts.
+export function pickPaymasterUser(validators: ValidatorConf[], userIndex: number): ValidatorClient {
+  const validator = validators[0];
+  const token = validator.userTokens[userIndex];
+  return new ValidatorClient(
+    validator.walletBaseUrl,
+    token,
+    featuredAppRightSpec(validator, userIndex),
+  );
 }
 
 // Setting any field of a self-granted featured app right requires splice-wallet >= 0.1.26

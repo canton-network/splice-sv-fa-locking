@@ -13,7 +13,7 @@ import {
   waitForBalance,
 } from '../client/validator/helpers';
 import settings from '../settings';
-import { pickTwoRandomUsers, syncRetryUndefined } from '../utils';
+import { pickPaymasterUser, pickTwoRandomUsers, syncRetryUndefined } from '../utils';
 
 export const options = { ...settings.options };
 
@@ -96,7 +96,16 @@ export function setup(): ValidatorConf[] {
 }
 
 export default function (data: ValidatorConf[]): void {
-  const { adminClient, senderClient, recipientClient, senderIndex } = pickTwoRandomUsers(data);
+  const paymaster = settings.paymaster;
+  if (paymaster !== undefined && Math.random() < paymaster.reportProbability) {
+    const paymasterClient = pickPaymasterUser(data, paymaster.userIndex);
+    doIfOnboarded(paymasterClient, () => {
+      doPaymasterTrafficReport(paymasterClient, paymaster.synchronizerId, paymaster.reportBytes);
+    });
+    return;
+  }
+
+  const { adminClient, senderClient, recipientClient } = pickTwoRandomUsers(data);
 
   // Track the admin's balance on non-devnet to send out top-up alerts
   if (!settings.isDevNet) {
@@ -104,18 +113,6 @@ export default function (data: ValidatorConf[]): void {
     if (adminBalance) {
       validatorOperatorBalance.add(BigNumber(adminBalance.effective_unlocked_qty).toNumber());
     }
-  }
-
-  const paymaster = settings.paymaster;
-  if (
-    paymaster !== undefined &&
-    paymaster.userIndex === senderIndex &&
-    Math.random() < paymaster.reportProbability
-  ) {
-    doIfOnboarded(senderClient, () => {
-      doPaymasterTrafficReport(senderClient, paymaster.synchronizerId, paymaster.reportBytes);
-    });
-    return;
   }
 
   doIfOnboarded(recipientClient, () => {

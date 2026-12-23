@@ -69,6 +69,9 @@ export const LoadTesterConfigSchema = z.object({
               { kind: 'asset' as const, weight: 0.5 },
             ]),
     }))
+    .refine(c => c.paymaster === undefined || c.paymaster.userIndex < c.usersPerValidator, {
+      message: 'paymaster.userIndex must be < usersPerValidator',
+    })
     .optional(),
 });
 
