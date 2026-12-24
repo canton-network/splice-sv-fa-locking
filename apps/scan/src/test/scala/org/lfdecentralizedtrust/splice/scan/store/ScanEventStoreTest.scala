@@ -1201,6 +1201,8 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
       dsoParty,
       mkParticipantId("ScanEventStoreTest"),
       storage.underlying,
+      isFirstSv = false,
+      initialRound = 0L,
       loggerFactory,
     ).futureValue
     val metaStore = new DbActivityRecordMetaStore(

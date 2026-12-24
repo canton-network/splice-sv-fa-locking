@@ -34,6 +34,8 @@ import org.lfdecentralizedtrust.splice.scan.store.{
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.scan.store.bulk.BulkStorageReader
 import org.lfdecentralizedtrust.splice.scan.store.db.{
+  DbActivityRecordMetaStore,
+  DbExtraActivityRecordStore,
   DbScanAppRewardsStore,
   DbScanVerdictStore,
   DbVotesStore,
@@ -117,12 +119,14 @@ class ScanAutomationService(
   def registerPruneRewardAccountingTrigger(
       rewardsReferenceStore: ScanRewardsReferenceStore,
       verdictStore: DbScanVerdictStore,
+      extraActivityIngestion: ScanExtraActivityIngestionService,
   ): Unit =
     registerTrigger(
       new PruneRewardAccountingTrigger(
         appRewardsStore,
         rewardsReferenceStore,
         verdictStore,
+        extraActivityIngestion,
         updateHistory,
         config.rewardAccountingRetentionPeriod,
         triggerContext,
@@ -158,6 +162,42 @@ class ScanAutomationService(
         triggerContext.loggerFactory,
       )
     )
+
+  /** Registers the ingestion of the extra activity recorded through `ActivityRecorder_DsoRecordActivity`.
+    * Progress is tracked in store_last_ingested_offsets under the extra-activity store's store_id.
+    */
+  def registerExtraActivityIngestion(
+      extraActivityRecordStore: DbExtraActivityRecordStore,
+      activityRecordMetaStore: DbActivityRecordMetaStore,
+      rewardsReferenceStore: ScanRewardsReferenceStore,
+      initialRound: Long,
+  ): ScanExtraActivityIngestionService = {
+    val extraActivityIngestion = new ScanExtraActivityIngestionService(
+      extraActivityRecordStore = extraActivityRecordStore,
+      activityRecordMetaStore = activityRecordMetaStore,
+      domainMigrationId = updateHistory.domainMigrationId,
+      initialRound = initialRound,
+      dsoParty = rewardsReferenceStore.key.dsoParty,
+      synchronizerId = rewardsReferenceStore.key.synchronizerId,
+      rewardsReferenceStore = rewardsReferenceStore,
+      storage = storage,
+      loggerFactory = loggerFactory,
+    )
+    registerService(
+      new UpdateIngestionService(
+        extraActivityIngestion.getClass.getSimpleName,
+        extraActivityIngestion.ingestionSink,
+        connection(SpliceLedgerConnectionPriority.High),
+        config.automation,
+        triggerContext.clock,
+        backoffClock = triggerContext.pollingClock,
+        triggerContext.retryProvider,
+        packageVersionSupport,
+        triggerContext.loggerFactory,
+      )
+    )
+    extraActivityIngestion
+  }
 
   if (config.updateHistoryBackfillEnabled) {
     registerTrigger(

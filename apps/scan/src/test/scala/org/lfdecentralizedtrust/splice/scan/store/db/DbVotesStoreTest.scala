@@ -67,6 +67,7 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
   InitializeAcsAtLatestOffset,
   InitializeAcsAtOffset,
   ResumeAtOffset,
+  UpdateHistoryInitAtLatestOffset,
   UpdateHistoryInitAtLatestPrunedOffset,
 }
 import org.lfdecentralizedtrust.splice.store.StoreTestBase.IngestSingleElementSink
@@ -2029,7 +2030,9 @@ class DbVotesStoreTest
         mockLedgerConnection()
       )
       _ <- initializeResult match {
-        case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset => Future.unit
+        case ResumeAtOffset(_) | UpdateHistoryInitAtLatestPrunedOffset |
+            UpdateHistoryInitAtLatestOffset =>
+          Future.unit
         case InitializeAcsAtLatestOffset | InitializeAcsAtOffset(_) =>
           scanStore.multiDomainAcsStore.testIngestionSink.ingestAcs(
             nextOffset(),

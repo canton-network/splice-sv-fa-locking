@@ -861,6 +861,11 @@ object MultiDomainAcsStore extends StoreErrors {
         */
       final case object UpdateHistoryInitAtLatestPrunedOffset extends IngestionStart
 
+      /** Starts from the current ledger end (latest offset). Anything before it is not ingested.
+        * Does not load any ACS.
+        */
+      final case object UpdateHistoryInitAtLatestOffset extends IngestionStart
+
       /** Ingestion service should ingest the ACS at the specified offset,
         * then resume ingesting updates from there
         */

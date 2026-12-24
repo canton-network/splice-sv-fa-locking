@@ -917,6 +917,8 @@ class DbAppActivityRecordStoreTest
         dsoParty,
         participantId,
         storage,
+        isFirstSv,
+        initialRound = 0L,
         loggerFactory,
       )
     } yield {
@@ -969,6 +971,8 @@ class DbAppActivityRecordStoreTest
         dsoParty,
         participantId,
         storage.underlying,
+        isFirstSv,
+        initialRound = 0L,
         loggerFactory,
       )
     } yield {

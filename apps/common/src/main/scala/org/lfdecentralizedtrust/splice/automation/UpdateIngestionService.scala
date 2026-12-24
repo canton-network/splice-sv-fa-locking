@@ -86,6 +86,18 @@ class UpdateIngestionService(
               participantBegin,
             )
           } yield participantBegin
+        case IngestionStart.UpdateHistoryInitAtLatestOffset =>
+          for {
+            ledgerEnd <- connection.ledgerEnd()
+            _ = logger.info(
+              s"Starting ingestion from ledger end at $ledgerEnd"
+            )
+            // Only applies to UpdateHistory. Does not load any ACS.
+            _ <- ingestionSink.ingestAcsStreamInBatches(
+              Source.empty,
+              ledgerEnd,
+            )
+          } yield ledgerEnd
         case IngestionStart.InitializeAcsAtLatestOffset =>
           for {
             acsOffset <- connection.ledgerEnd()

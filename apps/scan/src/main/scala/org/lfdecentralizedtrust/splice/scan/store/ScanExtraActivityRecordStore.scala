@@ -18,6 +18,8 @@ object ScanExtraActivityRecordStore {
       dsoParty: PartyId,
       participantId: ParticipantId,
       storage: DbStorage,
+      isFirstSv: Boolean,
+      initialRound: Long,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       ec: ExecutionContext,
@@ -35,6 +37,8 @@ object ScanExtraActivityRecordStore {
         ),
       ),
       storage,
+      isFirstSv,
+      initialRound,
       loggerFactory,
     )
 }

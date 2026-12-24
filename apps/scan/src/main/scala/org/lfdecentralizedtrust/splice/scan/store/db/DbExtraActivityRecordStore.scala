@@ -4,6 +4,8 @@
 package org.lfdecentralizedtrust.splice.scan.store.db
 
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
+import org.lfdecentralizedtrust.splice.scan.store.db.DbActivityRecordMetaStore.MetaCheckResult
+import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.lifecycle.CloseContext
 import com.digitalasset.canton.logging.{NamedLoggerFactory, NamedLogging}
 import com.digitalasset.canton.resource.DbStorage
@@ -37,6 +39,8 @@ object DbExtraActivityRecordStore {
   def apply(
       storeDescriptor: org.lfdecentralizedtrust.splice.store.db.StoreDescriptor,
       storage: DbStorage,
+      isFirstSv: Boolean,
+      initialRound: Long,
       loggerFactory: NamedLoggerFactory,
   )(implicit
       ec: ExecutionContext,
@@ -45,7 +49,9 @@ object DbExtraActivityRecordStore {
   ): Future[DbExtraActivityRecordStore] =
     org.lfdecentralizedtrust.splice.store.db.StoreDescriptorStore
       .getStoreIdForDescriptor(storeDescriptor, storage)
-      .map(storeId => new DbExtraActivityRecordStore(storage, storeId, loggerFactory))
+      .map(storeId =>
+        new DbExtraActivityRecordStore(storage, storeId, isFirstSv, initialRound, loggerFactory)
+      )
 }
 
 /** Row store for extra-activity records contributed by
@@ -55,6 +61,8 @@ object DbExtraActivityRecordStore {
 class DbExtraActivityRecordStore private (
     storage: DbStorage,
     val storeId: Int,
+    isFirstSv: Boolean,
+    initialRound: Long,
     override protected val loggerFactory: NamedLoggerFactory,
 )(implicit
     ec: ExecutionContext
@@ -104,6 +112,60 @@ class DbExtraActivityRecordStore private (
           asset_activity_provider_parties, asset_activity_weights
         ) values """ ++ values ++ sql" ON CONFLICT DO NOTHING").asUpdate
     }
+
+  /** Insert extra activity records and ensure the extra-side meta row exists.
+    *
+    * The meta store is passed in rather than held as a field, because
+    * `DbActivityRecordMetaStore` itself depends on this store (for `storeId`).
+    *
+    * On a fresh firstSV with no archived rounds, bootstraps round
+    * `initialRound` as complete, same as the app activity meta initialization.
+    *
+    * Yields `Some(result)` when the meta ensure actually ran, so the
+    * caller can flip the post-commit memoization flag via
+    * `metaStore.markExtraMetaCheckedIfPositive`. Yields `None` when the
+    * ensure was skipped (no earliest round known) so the caller does not
+    * mark checked for a batch that didn't attempt the insert.
+    */
+  def insertExtraActivityRecordsDBIO(
+      metaStore: DbActivityRecordMetaStore,
+      items: Seq[ExtraActivityRecordT],
+      firstRecordTime: CantonTimestamp,
+      firstActiveRoundO: Option[Long] = None,
+      lastArchivedRoundO: Option[Long] = None,
+  )(implicit tc: TraceContext): DBIO[Option[MetaCheckResult]] = {
+    val insertRecords =
+      if (items.isEmpty) DBIO.successful(())
+      else
+        batchInsertExtraActivityRecords(items).map { _ =>
+          logger.info(s"Inserted ${items.size} extra activity records.")
+        }
+
+    // earliestRound: the oldest round open at the earliest record_time of this batch.
+    // or (initialRound - 1) on firstSV, so earliestRoundWithCompleteAppActivity()
+    // returns initialRound (correct for non-zero-round bootstrap).
+    val earliestRound = if (isFirstSv) Some(initialRound - 1) else firstActiveRoundO
+
+    // lastArchived: the highest round archived as of this batch.
+    //   - From the caller when available
+    //   - Bootstrapped to initialRound on a fresh firstSV so the
+    //     complete-activity window covers the first TBAR round
+    val lastArchived = lastArchivedRoundO.orElse(if (isFirstSv) Some(initialRound) else None)
+
+    for {
+      _ <- insertRecords
+      ensureResultO <- earliestRound match {
+        case Some(earliest) =>
+          metaStore.ensureExtraMetaDBIO((firstRecordTime, earliest), lastArchived).map(Some(_))
+        case None => DBIO.successful(None)
+      }
+      _ <- (ensureResultO, lastArchivedRoundO) match {
+        case (Some(DbActivityRecordMetaStore.Resume), Some(round)) =>
+          metaStore.updateExtraLastArchivedRoundDBIO(round)
+        case _ => DBIO.successful(0)
+      }
+    } yield ensureResultO
+  }
 
   @VisibleForTesting
   def insertExtraActivityRecordsForTesting(

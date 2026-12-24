@@ -133,7 +133,7 @@ class DbActivityRecordMetaStoreTest
       }
     }
 
-    "pass the app-side earliestRoundWithCompleteAppActivity through when the extra side is absent (TODO(#249))" in {
+    "return None for earliestRoundWithCompleteAppActivity when only one side has reached completeness" in {
       for {
         metaStore <- newStores()
         _ <- metaStore.insertAppActivityRecordMetaForTesting(
@@ -143,9 +143,7 @@ class DbActivityRecordMetaStoreTest
         )
         combined <- metaStore.earliestRoundWithCompleteAppActivity()
       } yield {
-        // App-only fallback under the TODO(#249) guard: extras row absent
-        // → merged earliest_complete uses the app-side values.
-        combined shouldBe Some(5L)
+        combined shouldBe None
       }
     }
 
@@ -600,12 +598,9 @@ class DbActivityRecordMetaStoreTest
   "CombinedMeta" should {
     import DbActivityRecordMetaStore.CombinedMeta
 
-    "return None for earliestIngested when the app side is None" in {
+    "propagate None through earliestIngested when either side is None" in {
       CombinedMeta(None, None, Some(4L), Some(5L)).earliestIngested shouldBe None
-    }
-
-    "pass the app-side earliestIngested through when the extra side is absent (TODO(#249))" in {
-      CombinedMeta(Some(4L), Some(5L), None, None).earliestIngested shouldBe Some(4L)
+      CombinedMeta(Some(4L), Some(5L), None, None).earliestIngested shouldBe None
     }
 
     "take the max of the two earliest_ingested values when both are present" in {
@@ -646,16 +641,11 @@ class DbActivityRecordMetaStoreTest
       CombinedMeta(Some(4L), Some(5L), Some(6L), Some(7L)).latestComplete shouldBe None
     }
 
-    "propagate None through earliestComplete / latestComplete when the app side is None" in {
+    "propagate None through earliestComplete / latestComplete when either side is None" in {
       CombinedMeta(None, None, Some(4L), Some(5L)).earliestComplete shouldBe None
       CombinedMeta(None, None, Some(4L), Some(5L)).latestComplete shouldBe None
-    }
-
-    "pass the app-side earliestComplete / latestComplete through when the extra side is absent (TODO(#249))" in {
-      // Under the TODO(#249) guard, extra-side absence is treated as "not
-      // required yet": the derived accessors fall back to the app-side values.
-      CombinedMeta(Some(4L), Some(5L), None, None).earliestComplete shouldBe Some(5L)
-      CombinedMeta(Some(4L), Some(5L), None, None).latestComplete shouldBe Some(5L)
+      CombinedMeta(Some(4L), Some(5L), None, None).earliestComplete shouldBe None
+      CombinedMeta(Some(4L), Some(5L), None, None).latestComplete shouldBe None
     }
 
     "report CannotProvide for ingestionStatus when either side places the round below its earliest_ingested" in {
@@ -670,15 +660,12 @@ class DbActivityRecordMetaStoreTest
       ) shouldBe RoundIngestionStatus.CannotProvide
     }
 
-    "report Undetermined for ingestionStatus on a late-joining Scan when the extra side is absent (TODO(#249))" in {
-      // Under the TODO(#249) guard, extra absence is treated as "not
-      // required yet" — a late-joining Scan with app ei=4 and round=20 (> ei)
-      // returns Undetermined via the app-side fallback.
+    "report CannotProvide for ingestionStatus on a late-joining Scan when a side has no meta" in {
       val meta = CombinedMeta(Some(4L), None, None, None)
       meta.ingestionStatus(
         isFirstSv = false,
         round = 20L,
-      ) shouldBe RoundIngestionStatus.Undetermined
+      ) shouldBe RoundIngestionStatus.CannotProvide
     }
 
     "report Undetermined for ingestionStatus when every side is either beyond its earliest or absent on firstSV" in {
@@ -694,16 +681,15 @@ class DbActivityRecordMetaStoreTest
       ) shouldBe RoundIngestionStatus.Undetermined
     }
 
-    "report CannotProvide for ingestionStatus when the app side definitively lacks the round (TODO(#249))" in {
-      // Under the TODO(#249) guard, the app side is authoritative when
-      // extras are absent. Round 2 is below app's earliest_ingested=4, so
-      // even on firstSV we return CannotProvide: we know we don't have
-      // round 2.
+    "report Undetermined for ingestionStatus on firstSV even when one side has meta below the round" in {
+      // Under firstSV = source of truth, `CannotProvide` is never the right
+      // answer: the merged `earliestIngested` is `None` whenever either side
+      // is absent, so the firstSV fallback (`Undetermined`) takes over.
       val meta = CombinedMeta(Some(4L), None, None, None)
       meta.ingestionStatus(
         isFirstSv = true,
         round = 2L,
-      ) shouldBe RoundIngestionStatus.CannotProvide
+      ) shouldBe RoundIngestionStatus.Undetermined
     }
   }
 
@@ -738,6 +724,8 @@ class DbActivityRecordMetaStoreTest
         dsoParty,
         participantId,
         storage,
+        isFirstSv,
+        initialRound = 0L,
         loggerFactory,
       )
     } yield new DbActivityRecordMetaStore(

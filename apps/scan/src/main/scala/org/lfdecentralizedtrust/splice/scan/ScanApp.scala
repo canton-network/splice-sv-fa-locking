@@ -98,6 +98,7 @@ import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbActivityRecordMetaStore,
   DbAppActivityRecordStore,
   DbDsoRulesStore,
+  DbExtraActivityRecordStore,
   DbScanAppRewardsStore,
   DbScanVerdictStore,
   DbVotesStore,
@@ -430,6 +431,8 @@ class ScanApp(
         dsoParty,
         participantId,
         storage,
+        config.isFirstSv,
+        initialRound.toLong,
         loggerFactory,
       )
       activityRecordMetaStore = new DbActivityRecordMetaStore(
@@ -536,7 +539,17 @@ class ScanApp(
       _ = {
         automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
         automation.registerRewardComputationTrigger(rewardsReferenceStore)
-        automation.registerPruneRewardAccountingTrigger(rewardsReferenceStore, scanVerdictStore)
+        val extraActivityIngestion = automation.registerExtraActivityIngestion(
+          extraActivityRecordStore,
+          activityRecordMetaStore,
+          rewardsReferenceStore,
+          initialRound.toLong,
+        )
+        automation.registerPruneRewardAccountingTrigger(
+          rewardsReferenceStore,
+          scanVerdictStore,
+          extraActivityIngestion,
+        )
       }
       verdictAutomation = new ScanVerdictAutomationService(
         config,
@@ -718,6 +731,7 @@ class ScanApp(
         verdictAutomation,
         scanEventStore,
         rewardsReferenceStore,
+        extraActivityRecordStore,
         loggerFactory.getTracedLogger(ScanApp.State.getClass),
         timeouts,
         bftSequencersWithAdminConnections.map(_._1),
@@ -820,6 +834,7 @@ object ScanApp {
       verdictAutomation: ScanVerdictAutomationService,
       eventStore: ScanEventStore,
       rewardsReferenceStore: ScanRewardsReferenceStore,
+      extraActivityRecordStore: DbExtraActivityRecordStore,
       logger: TracedLogger,
       timeouts: ProcessingTimeout,
       bftSequencersAdminConnections: Seq[SequencerAdminConnection],

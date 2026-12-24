@@ -76,7 +76,14 @@ class DbExtraActivityRecordStoreTest
   private def newStore(): Future[DbExtraActivityRecordStore] = {
     val n = storeCounter.getAndIncrement()
     val participantId = mkParticipantId(s"extra-activity-test-$n")
-    ScanExtraActivityRecordStore(dsoParty, participantId, storage, loggerFactory)
+    ScanExtraActivityRecordStore(
+      dsoParty,
+      participantId,
+      storage,
+      isFirstSv = false,
+      initialRound = 0L,
+      loggerFactory,
+    )
   }
 
   override protected def cleanDb(

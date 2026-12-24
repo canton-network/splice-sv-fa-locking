@@ -40,7 +40,8 @@ import scala.concurrent.{ExecutionContext, Future}
   * A round only becomes eligible for pruning once
   *   - None of its `OpenMiningRound`, `CalculateRewardsV2`, or `ProcessRewardsV2` contracts,
   *     nor those of any lower round, remain active.
-  *   - The verdict ingestion has moved past sufficiently,
+  *   - The verdict ingestion and the extra-activity ingestion have both moved past sufficiently
+  *     (the minimum of their last ingested record times is used),
   *     such that lookup of data for a subsequent round won't be affected by the pruning.
   *   - The archival time of the round is older than the configured `retentionPeriod`.
   */
@@ -48,6 +49,7 @@ class PruneRewardAccountingTrigger(
     appRewardsStore: ScanAppRewardsStore,
     rewardsReferenceStore: ScanRewardsReferenceStore,
     verdictStore: DbScanVerdictStore,
+    extraActivityIngestion: ScanExtraActivityIngestionService,
     updateHistory: UpdateHistory,
     retentionPeriod: NonNegativeFiniteDuration,
     triggerContext: TriggerContext,
@@ -74,11 +76,9 @@ class PruneRewardAccountingTrigger(
       logger.debug("Waiting for UpdateHistory to become ready.")
       Future.successful(Seq.empty)
     } else
-      verdictStore.lastIngestedRecordTime match {
-        case None =>
-          logger.debug("Skipping pruning as no verdict has been ingested yet.")
-          Future.successful(Seq.empty)
-        case Some(lastIngestedRecordTime) =>
+      (verdictStore.lastIngestedRecordTime, extraActivityIngestion.lastIngestedRecordTime) match {
+        case (Some(verdictTime), Some(extraActivityTime)) =>
+          val lastIngestedRecordTime = verdictTime.min(extraActivityTime)
           rewardsReferenceStore
             .lookupPrunableRewardRound(
               lastIngestedRecordTime,
@@ -89,6 +89,11 @@ class PruneRewardAccountingTrigger(
               case Some(roundNumber) => Seq(Task(roundNumber))
               case None => Seq.empty
             }
+        case _ =>
+          logger.debug(
+            "Skipping pruning as no verdict or no extra activity has been ingested yet."
+          )
+          Future.successful(Seq.empty)
       }
 
   override def completeTask(task: Task)(implicit tc: TraceContext): Future[TaskOutcome] =

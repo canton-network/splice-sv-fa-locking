@@ -111,21 +111,13 @@ object DbActivityRecordMetaStore {
       extraLastArchived: Option[Long],
   ) {
 
-    // TODO(#249): extras-row presence is the readiness signal — until the
-    // extra-activity ingestion pipeline is live no row exists, so
-    // `extraEarliestIngested` is `None` and the fallback arms below return
-    // the app-side value. Once the pipeline writes a row the merge arms
-    // take over; before `last_archived_round` is populated, `lastArchived`
-    // returns `None` so no round yet counts as fully archived.
     def earliestIngested: Option[Long] = (appEarliestIngested, extraEarliestIngested) match {
       case (Some(a), Some(e)) => Some(math.max(a, e))
-      case (Some(a), None) => Some(a)
       case _ => None
     }
 
     def lastArchived: Option[Long] = (appLastArchived, extraLastArchived) match {
       case (Some(a), Some(e)) => Some(math.min(a, e))
-      case (Some(a), None) if extraEarliestIngested.isEmpty => Some(a)
       case _ => None
     }
 
@@ -157,8 +149,6 @@ object DbActivityRecordMetaStore {
   }
 
   object CombinedMeta {
-    // Matches what the combinedMeta() reader produces when both sides are
-    // empty.
     val Empty: CombinedMeta = CombinedMeta(None, None, None, None)
   }
 }
@@ -460,7 +450,7 @@ class DbActivityRecordMetaStore(
       )
     )
 
-  private[store] def lookupExtraActivityRecordMeta()(implicit
+  private[scan] def lookupExtraActivityRecordMeta()(implicit
       tc: TraceContext
   ): Future[Option[ExtraActivityRecordMetaT]] =
     runQuerySingle(
