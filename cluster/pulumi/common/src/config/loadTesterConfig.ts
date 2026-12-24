@@ -45,7 +45,7 @@ export const LoadTesterConfigSchema = z.object({
       // Feature off when unset. Requires a pre-provisioned DedicatedSynchronizer on the cluster.
       paymaster: z
         .object({
-          userIndex: z.number().int().min(0),
+          partyId: z.string().min(1),
           synchronizerId: z.string().min(1),
           reportProbability: z.number().min(0).max(1).default(0.05),
           reportBytes: z.number().int().min(1).default(1024),
@@ -69,9 +69,6 @@ export const LoadTesterConfigSchema = z.object({
               { kind: 'asset' as const, weight: 0.5 },
             ]),
     }))
-    .refine(c => c.paymaster === undefined || c.paymaster.userIndex < c.usersPerValidator, {
-      message: 'paymaster.userIndex must be < usersPerValidator',
-    })
     .optional(),
 });
 

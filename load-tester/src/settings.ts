@@ -63,10 +63,10 @@ export const configSchema = z
     // DedicatedSynchronizer on the cluster whose config.paymaster matches this user.
     paymaster: z
       .object({
-        // Index into validators[0].userTokens for the paymaster user. Must be
-        // < usersPerValidator. Scope choice: one paymaster per deployment,
-        // always on validators[0]; multiple paymasters are not modeled.
-        userIndex: z.number().int().min(0),
+        // On-chain party id of the paymaster user. Must match one of the OAuth
+        // users on validators[0] (operator provisions the party and the
+        // DedicatedSynchronizer before the load tester starts).
+        partyId: z.string().min(1),
         // Synchronizer id the paymaster reports against. Must match the DedicatedSynchronizer
         // provisioned via `cncluster vote_for_register_synchronizer` with this user as paymaster.
         synchronizerId: z.string().min(1),
@@ -99,12 +99,6 @@ export const configSchema = z
         });
       }
     });
-    if (c.paymaster !== undefined && c.paymaster.userIndex >= c.usersPerValidator) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'paymaster.userIndex must be < usersPerValidator',
-      });
-    }
   });
 
 export type Config = z.infer<typeof configSchema>;

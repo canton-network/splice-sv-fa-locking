@@ -99,7 +99,10 @@ export function setup(): ValidatorConf[] {
 export default function (data: ValidatorConf[]): void {
   const paymaster = settings.paymaster;
   if (paymaster !== undefined && Math.random() < paymaster.reportProbability) {
-    const paymasterClient = pickPaymasterUser(data, paymaster.userIndex);
+    const paymasterClient = pickPaymasterUser(data, paymaster.partyId);
+    if (paymasterClient === undefined) {
+      return;
+    }
     const paymasterAdmin = new ValidatorClient(
       data[0].walletBaseUrl,
       data[0].adminToken,
