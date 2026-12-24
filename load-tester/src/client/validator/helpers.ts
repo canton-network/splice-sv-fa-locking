@@ -16,6 +16,7 @@ const transfersFailed = new Counter('transfers_failed');
 
 const paymasterReportsCompleted = new Counter('paymaster_reports_completed');
 const paymasterReportsFailed = new Counter('paymaster_reports_failed');
+const paymasterReportsSkipped = new Counter('paymaster_reports_skipped');
 
 // Mirrors Splice.ExternalPartyAmuletRules.trafficPurchaseReceiver: a sentinel
 // party-id that the scan backend interprets as a paymaster traffic report when
@@ -32,6 +33,8 @@ const trafficPurchaseMemoPrefix = 'splice/memo:';
 // price. See [[21_paymaster-workflow-per-cip-0129]].
 export function doPaymasterTrafficReport(
   validatorClient: ValidatorClient,
+  adminClient: ValidatorClient,
+  isDevNet: boolean,
   synchronizerId: string,
   reportBytes: number,
 ): void {
@@ -60,6 +63,20 @@ export function doPaymasterTrafficReport(
     .times(trafficPrice)
     .div(amuletPrice)
     .times(1.2);
+  // Top up via tap (DevNet) or admin transfer (non-DevNet) when short; skip
+  // the iteration if still short after.
+  waitForBalance(
+    validatorClient,
+    trafficCostAmulet.toNumber(),
+    trafficCostAmulet.times(2).toFixed(10),
+    adminClient,
+    isDevNet,
+  );
+  const balance = syncRetryUndefined(validatorClient.v0.wallet.getBalance);
+  if (!balance || new BigNumber(balance.effective_unlocked_qty).lt(trafficCostAmulet)) {
+    paymasterReportsSkipped.add(1);
+    return;
+  }
   const memo = `${trafficPurchaseMemoPrefix}synchronizer-id=${synchronizerId}&migration-id=0`;
   const result = validatorClient.v0.wallet.createTransferOffer(
     trafficCostAmulet.toFixed(10),

@@ -12,6 +12,7 @@ import {
   sendAndWaitForTransferOffer,
   waitForBalance,
 } from '../client/validator/helpers';
+import { ValidatorClient } from '../client/validator/validator';
 import settings from '../settings';
 import { pickPaymasterUser, pickTwoRandomUsers, syncRetryUndefined } from '../utils';
 
@@ -99,8 +100,19 @@ export default function (data: ValidatorConf[]): void {
   const paymaster = settings.paymaster;
   if (paymaster !== undefined && Math.random() < paymaster.reportProbability) {
     const paymasterClient = pickPaymasterUser(data, paymaster.userIndex);
+    const paymasterAdmin = new ValidatorClient(
+      data[0].walletBaseUrl,
+      data[0].adminToken,
+      undefined,
+    );
     doIfOnboarded(paymasterClient, () => {
-      doPaymasterTrafficReport(paymasterClient, paymaster.synchronizerId, paymaster.reportBytes);
+      doPaymasterTrafficReport(
+        paymasterClient,
+        paymasterAdmin,
+        settings.isDevNet,
+        paymaster.synchronizerId,
+        paymaster.reportBytes,
+      );
     });
     return;
   }
