@@ -95,6 +95,43 @@ export function pickTwoRandomUsers(validators: ValidatorConf[]): {
   }
 }
 
+// partyId → matching userTokens[] index on validators[0]; per-VU.
+const paymasterIndexCache: Map<string, number> = new Map();
+// Warn-once per VU for partyIds that didn't match any user.
+const paymasterPartyNotFoundWarned: Set<string> = new Set();
+
+// Finds the user on validators[0] whose on-chain party matches `partyId` and
+// builds a ValidatorClient for them.
+export function pickPaymasterUser(
+  validators: ValidatorConf[],
+  partyId: string,
+): ValidatorClient | undefined {
+  const validator = validators[0];
+  const buildClient = (i: number) =>
+    new ValidatorClient(
+      validator.walletBaseUrl,
+      validator.userTokens[i],
+      featuredAppRightSpec(validator, i),
+    );
+  const cached = paymasterIndexCache.get(partyId);
+  if (cached !== undefined) {
+    return buildClient(cached);
+  }
+  for (let i = 0; i < validator.userTokens.length; i++) {
+    const client = buildClient(i);
+    const status = client.v0.wallet.userStatus();
+    if (status?.party_id === partyId) {
+      paymasterIndexCache.set(partyId, i);
+      return client;
+    }
+  }
+  if (!paymasterPartyNotFoundWarned.has(partyId)) {
+    paymasterPartyNotFoundWarned.add(partyId);
+    console.warn(`paymaster partyId ${partyId} not found among validators[0].userTokens`);
+  }
+  return undefined;
+}
+
 // Setting any field of a self-granted featured app right requires splice-wallet >= 0.1.26
 const minWalletVersionForFeaturedAppConfig = [0, 1, 26];
 const walletVersionCacheMs = 10 * 60 * 1000;

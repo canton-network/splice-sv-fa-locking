@@ -96,6 +96,7 @@ export function scheduleLoadGenerator(auth0Client: Auth0Client, dependencies: Re
             maxVUs: loadTesterConfig.maxVUs,
           },
           adaptiveScenario: loadTesterConfig.adaptiveScenario,
+          paymaster: loadTesterConfig.paymaster,
         }),
         ...(loadTesterConfig.resources ? { resources: loadTesterConfig.resources } : {}),
       },

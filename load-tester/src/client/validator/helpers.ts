@@ -14,6 +14,82 @@ const acceptOfferLatency = new Trend('accept_offer_latency', true);
 const transfersCompleted = new Counter('transfers_completed');
 const transfersFailed = new Counter('transfers_failed');
 
+const paymasterReportsCompleted = new Counter('paymaster_reports_completed');
+const paymasterReportsFailed = new Counter('paymaster_reports_failed');
+const paymasterReportsSkipped = new Counter('paymaster_reports_skipped');
+
+// Mirrors Splice.ExternalPartyAmuletRules.trafficPurchaseReceiver: a sentinel
+// party-id that the scan backend interprets as a paymaster traffic report when
+// it appears as the receiver of a token-standard transfer.
+const trafficPurchaseReceiver =
+  'splice_traffic-manager::1220000000000000000000000000000000000000000000000000000000000000abcd';
+// Mirrors Splice.DecentralizedSynchronizer.trafficPurchaseMemoPrefix: the memo
+// prefix the scan backend scans for to decode the paymaster-report parameters.
+const trafficPurchaseMemoPrefix = 'splice/memo:';
+
+// Submits a synthetic paymaster traffic report for `synchronizerId` claiming
+// `reportBytes` bytes of dedicated-synchronizer activity. Burns
+// `reportBytes * trafficPrice / amuletPrice` CC at the Global Synchronizer list
+// price. See [[21_paymaster-workflow-per-cip-0129]].
+export function doPaymasterTrafficReport(
+  validatorClient: ValidatorClient,
+  adminClient: ValidatorClient,
+  isDevNet: boolean,
+  synchronizerId: string,
+  reportBytes: number,
+): void {
+  const miningRounds = syncRetryUndefined(
+    validatorClient.v0.scanProxy.getOpenAndIssuingMiningRounds,
+  );
+  const amuletRules = syncRetryUndefined(validatorClient.v0.scanProxy.getAmuletRules);
+  const latestRound = miningRounds?.open_mining_rounds.at(-1);
+  if (!latestRound || !amuletRules) {
+    paymasterReportsFailed.add(1);
+    return;
+  }
+  const amuletPrice = new BigNumber(latestRound.contract.payload.amuletPrice);
+  const defaultTrafficPrice = new BigNumber(
+    amuletRules.amulet_rules.contract.payload.configSchedule.initialValue.decentralizedSynchronizer
+      .fees.extraTrafficPrice,
+  );
+  const trafficPrice =
+    latestRound.contract.payload.trafficPrice != null
+      ? new BigNumber(latestRound.contract.payload.trafficPrice)
+      : defaultTrafficPrice;
+  // ×1.2 margin absorbs stale configSchedule.initialValue (client doesn't
+  // see futureValues); the daml choice refunds any excess as change.
+  const trafficCostAmulet = new BigNumber(reportBytes)
+    .div(1_000_000)
+    .times(trafficPrice)
+    .div(amuletPrice)
+    .times(1.2);
+  // Top up via tap (DevNet) or admin transfer (non-DevNet) when short; skip
+  // the iteration if still short after.
+  waitForBalance(
+    validatorClient,
+    trafficCostAmulet.toNumber(),
+    trafficCostAmulet.times(2).toFixed(10),
+    adminClient,
+    isDevNet,
+  );
+  const balance = syncRetryUndefined(validatorClient.v0.wallet.getBalance);
+  if (!balance || new BigNumber(balance.effective_unlocked_qty).lt(trafficCostAmulet)) {
+    paymasterReportsSkipped.add(1);
+    return;
+  }
+  const memo = `${trafficPurchaseMemoPrefix}synchronizer-id=${synchronizerId}&migration-id=0`;
+  const result = validatorClient.v0.wallet.createTransferOffer(
+    trafficCostAmulet.toFixed(10),
+    trafficPurchaseReceiver,
+    memo,
+  );
+  if (result) {
+    paymasterReportsCompleted.add(1);
+  } else {
+    paymasterReportsFailed.add(1);
+  }
+}
+
 export function doIfOnboarded(validatorClient: ValidatorClient, action: () => void): void {
   const userStatus = validatorClient.v0.wallet.userStatus();
   if (userStatus?.user_onboarded && userStatus?.user_wallet_installed) {
