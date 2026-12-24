@@ -696,4 +696,48 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       }
     }
   }
+
+  "Memo.isSvRewardCouponTopUp" should {
+    import glu.Memo.*
+
+    val topUpFields = Seq(
+      requestKey -> createLockRequest,
+      lockKindKey -> glu.LockKind.SuperValidator.kind,
+      lockSubjectKey -> "sv1",
+      svRewardCouponPercentageKey -> "0.25",
+    )
+
+    def memo(fields: Seq[(String, String)]): String =
+      glu.memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
+
+    "accept an SV lock create-lock request with the percentage" in {
+      isSvRewardCouponTopUp(memo(topUpFields)) shouldBe true
+      withClue("with an extra key whose value is empty") {
+        isSvRewardCouponTopUp(memo(topUpFields :+ ("note" -> ""))) shouldBe true
+      }
+    }
+
+    "reject other memos" in {
+      Seq(
+        "no percentage" -> memo(topUpFields.filterNot(_._1 == svRewardCouponPercentageKey)),
+        "an FA lock" -> memo(
+          topUpFields.map {
+            case (`lockKindKey`, _) => lockKindKey -> glu.LockKind.FeaturedApp.kind
+            case field => field
+          }
+        ),
+        "another request" -> memo(
+          topUpFields.map {
+            case (`requestKey`, _) => requestKey -> unlockRequest
+            case field => field
+          }
+        ),
+        "no CIP-127 prefix" -> memo(topUpFields).stripPrefix(glu.memoPrefix),
+      ).foreach { case (description, memoString) =>
+        withClue(description) {
+          isSvRewardCouponTopUp(memoString) shouldBe false
+        }
+      }
+    }
+  }
 }

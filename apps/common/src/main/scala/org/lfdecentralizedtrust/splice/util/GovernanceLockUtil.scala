@@ -216,6 +216,7 @@ object GovernanceLockUtil {
     val unlockControllersKey = "unlock-controllers"
     val substitutionControllersKey = "substitution-controllers"
     val vestingControllersKey = "vesting-controllers"
+    val svRewardCouponPercentageKey = "sv-reward-coupon-percentage"
 
     def encodeFields(fields: Fields): String =
       memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
@@ -226,7 +227,9 @@ object GovernanceLockUtil {
         .split('&')
         .toList
         .traverse(field =>
-          field.split('=') match {
+          // Keeps an empty value, i.e ("note="), as the ledger's memo parser
+          // does. We don't want fail parsing here when the DAML parser doesn't.
+          field.split("=", -1) match {
             case Array(k, v) => Right((k, v))
             case _ => Left(s"Expected `key=value`, got: $field")
           }
@@ -412,5 +415,18 @@ object GovernanceLockUtil {
           case request => Left(s"Unknown request type: '$request'")
         }
       } yield result
+
+    /** Whether the memo requests an SV lock `create-lock` funded by the
+      * sender's SV reward coupons, which needs the coupons and their issuing
+      * rounds in the choice context. The ledger checks the percentage, and
+      * rejects the key in a `create-lock` of another lock kind.
+      */
+    def isSvRewardCouponTopUp(memo: String): Boolean =
+      memo.startsWith(memoPrefix) &&
+        parseFields(memo).exists(fields =>
+          fields.get(requestKey).contains(createLockRequest) &&
+            fields.get(lockKindKey).contains(LockKind.SuperValidator.kind) &&
+            fields.contains(svRewardCouponPercentageKey)
+        )
   }
 }

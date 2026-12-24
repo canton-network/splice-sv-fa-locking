@@ -7,6 +7,8 @@ import cats.data.NonEmptyList
 import cats.syntax.foldable.*
 import com.daml.ledger.javaapi.data.codegen.ContractId
 import com.digitalasset.canton.topology.PartyId
+import com.daml.ledger.javaapi.data.codegen.{Created, Update}
+import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.transferinstructionv1 as tiv1
 import org.lfdecentralizedtrust.splice.codegen.java.splice.governancelock as gl
 import org.lfdecentralizedtrust.splice.config.ConfigTransforms
@@ -20,10 +22,14 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   IntegrationTest,
   SpliceTestConsoleEnvironment,
 }
+import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.util.{GovernanceLockUtil, Tags, WalletTestUtil}
 import org.lfdecentralizedtrust.splice.wallet.automation.CollectRewardsAndMergeAmuletsTrigger
 import org.lfdecentralizedtrust.splice.wallet.store.{BalanceChangeTxLogEntry, TransferTxLogEntry}
 
+import java.time.Duration
+import java.util.Optional
+import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25
@@ -733,4 +739,179 @@ class GovernanceLockIntegrationTest
         },
       )
   }
+
+  "an SV lock is topped up with SV reward coupons that Scan selects" taggedAs
+    Tags.SpliceAmulet_0_1_27 in { implicit env =>
+      val aliceParty =
+        onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
+      val alice = RichPartyId.local(aliceParty)
+      // A subject of its own, so no lock of an earlier test case is merged
+      val topUpLockSubject = "sv-coupon-top-up"
+      val topUpLockSpecification =
+        new gl.governancelockspecification.GLS_FullLock(
+          new gl.FullLockSpecification(
+            new gl.governancelockkind.GLK_SuperValidatorRightsOwner(
+              topUpLockSubject
+            ),
+            Optional.empty(),
+          )
+        )
+      val lockAmount = BigDecimal(20000)
+      val svRewardCouponPercentage = BigDecimal("0.25")
+      // Round numbers far ahead of the network's rounds, which the round
+      // automation does not reach; the case archives them at its end
+      val issuingRoundNumber = 1000000L
+      val notIssuingRoundNumber = 2000000L
+      val issuancePerSvRewardCoupon = BigDecimal(100)
+
+      def createAsDso[TCid](update: Update[Created[TCid]]): TCid =
+        sv1Backend.participantClientWithAdminToken.ledger_api_extensions.commands
+          .submitWithResult(
+            userId = sv1Backend.config.ledgerApiUser,
+            actAs = Seq(dsoParty),
+            readAs = Seq.empty,
+            update = update,
+          )
+          .contractId
+
+      def svRewardCoupon(roundNumber: Long, weight: Long) =
+        createAsDso(
+          new splice.amulet.SvRewardCoupon(
+            dsoParty.toProtoPrimitive,
+            sv1Backend.getDsoInfo().svParty.toProtoPrimitive,
+            aliceParty.toProtoPrimitive,
+            new splice.types.Round(roundNumber),
+            weight,
+          ).create
+        )
+
+      def amuletsOfAlice() =
+        aliceParticipant.ledger_api_extensions.acs
+          .filterJava(splice.amulet.Amulet.COMPANION)(aliceParty)
+
+      aliceWalletClient.tap(walletAmuletToUsd(lockAmount))
+      tsv1Operations.createGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        topUpLockSubject,
+        lockAmount,
+        LockControllers(),
+      )
+
+      val now = env.environment.clock.now.toInstant
+      val issuingRound = createAsDso(
+        new splice.round.IssuingMiningRound(
+          dsoParty.toProtoPrimitive,
+          new splice.types.Round(issuingRoundNumber),
+          BigDecimal(1).bigDecimal,
+          BigDecimal(1).bigDecimal,
+          BigDecimal(1).bigDecimal,
+          issuancePerSvRewardCoupon.bigDecimal,
+          now.minusSeconds(60),
+          now.plus(Duration.ofDays(1)),
+          Optional.empty(),
+          Optional.empty(),
+        ).create
+      )
+      // 1000 and 3000 CC, of which a quarter is locked
+      val coupon1 = svRewardCoupon(issuingRoundNumber, weight = 10)
+      val coupon2 = svRewardCoupon(issuingRoundNumber, weight = 30)
+      val couponOfNotIssuingRound =
+        svRewardCoupon(notIssuingRoundNumber, weight = 10)
+      val mintedAmount = issuancePerSvRewardCoupon * 40
+
+      // The coupons are not disclosed, so alice's participant must have them
+      clue(
+        "Scan has ingested the coupons and the issuing round, and alice's " +
+          "participant has the coupons"
+      ) {
+        eventually() {
+          aliceParticipant.ledger_api_extensions.acs
+            .filterJava(splice.amulet.SvRewardCoupon.COMPANION)(aliceParty)
+            .map(_.id) should contain allOf (
+            coupon1,
+            coupon2,
+            couponOfNotIssuingRound
+          )
+          sv1ScanBackend.appState.store.multiDomainAcsStore
+            .lookupContractById(splice.round.IssuingMiningRound.COMPANION)(
+              issuingRound
+            )
+            .futureValue should not be empty
+          sv1ScanBackend.appState.store
+            .listSvRewardCouponsByBeneficiary(
+              aliceParty,
+              Seq(issuingRoundNumber, notIssuingRoundNumber),
+              PageLimit.tryCreate(10),
+            )
+            .futureValue
+            .map(_.contract.contractId) should contain theSameElementsAs Seq(
+            coupon1,
+            coupon2,
+            couponOfNotIssuingRound,
+          )
+        }
+      }
+
+      val amuletsBefore = amuletsOfAlice().map(_.id).toSet
+      actAndCheck(
+        "alice tops up the lock with 25% of her coupons, through Scan's " +
+          "choice context and a transfer of 0 CC", {
+          tsv1Operations.executeTransfer(
+            aliceParticipant,
+            NonEmptyList.one(alice),
+            GovernanceLockUtil.lockManagerParty,
+            BigDecimal(0),
+            description = Some(
+              makeInputLockMemo(CreateLock, lockKind, topUpLockSubject)(
+                LockControllers()
+              ) + s"&${GovernanceLockUtil.Memo.svRewardCouponPercentageKey}=" +
+                svRewardCouponPercentage
+            ),
+            // The coupons fund the lock, not the sender's holdings
+            wait = false,
+          )
+        },
+      )(
+        "the lock grew by 25% of the minted amount, the rest is liquid, and " +
+          "only the coupons of the issuing round are archived",
+        _ => {
+          val locks = governanceLocksFor(aliceParticipant, aliceParty)
+            .filter(_.data.specification == topUpLockSpecification)
+          BigDecimal(locks.loneElement.data.amount) shouldBe
+            lockAmount + mintedAmount * svRewardCouponPercentage
+          amuletsOfAlice()
+            .filterNot(amulet => amuletsBefore.contains(amulet.id))
+            .map(amulet => BigDecimal(amulet.data.amount.initialAmount))
+            .loneElement shouldBe
+            mintedAmount * (1 - svRewardCouponPercentage)
+          val activeCoupons = aliceParticipant.ledger_api_extensions.acs
+            .filterJava(splice.amulet.SvRewardCoupon.COMPANION)(aliceParty)
+            .map(_.id)
+          activeCoupons should contain(couponOfNotIssuingRound)
+          activeCoupons should contain noneOf (coupon1, coupon2)
+        },
+      )
+
+      actAndCheck(
+        "the DSO party archives the issuing round and the coupon left, so " +
+          "later test cases don't see them", {
+          sv1Backend.participantClientWithAdminToken.ledger_api_extensions.commands
+            .submitJava(
+              Seq(dsoParty),
+              (issuingRound.exerciseArchive().commands.asScala ++
+                couponOfNotIssuingRound.exerciseArchive().commands.asScala).toSeq,
+            )
+        },
+      )(
+        "Scan no longer has the issuing round",
+        _ =>
+          sv1ScanBackend.appState.store.multiDomainAcsStore
+            .lookupContractById(splice.round.IssuingMiningRound.COMPANION)(
+              issuingRound
+            )
+            .futureValue shouldBe empty,
+      )
+    }
 }

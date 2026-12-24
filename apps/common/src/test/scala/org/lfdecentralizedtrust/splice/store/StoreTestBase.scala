@@ -240,6 +240,7 @@ abstract class StoreTestBase
       opensAt: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS),
       contractId: String = nextCid(),
       rewardConfig: Optional[RewardConfig] = Optional.empty(),
+      maxNumInputs: Long = 10,
   ) = {
     val template = new roundCodegen.OpenMiningRound(
       dso.toProtoPrimitive,
@@ -248,7 +249,7 @@ abstract class StoreTestBase
       opensAt,
       opensAt.plusSeconds(600),
       new RelTime(1_000_000),
-      SpliceUtil.defaultTransferConfig(10, holdingFee),
+      SpliceUtil.defaultTransferConfig(maxNumInputs, holdingFee),
       SpliceUtil.issuanceConfig(10.0, 10.0, 10.0),
       new RelTime(1_000_000),
       Optional.empty(), // trafficPrice
@@ -262,7 +263,11 @@ abstract class StoreTestBase
     )
   }
 
-  protected def issuingMiningRound(dso: PartyId, round: Long) = {
+  protected def issuingMiningRound(
+      dso: PartyId,
+      round: Long,
+      opensAt: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS),
+  ) = {
     val template = new roundCodegen.IssuingMiningRound(
       dso.toProtoPrimitive,
       new Round(round),
@@ -270,8 +275,8 @@ abstract class StoreTestBase
       numeric(1.0), // issuancePerFeaturedAppRewardCoupon
       numeric(2.0), // issuancePerUnfeaturedAppRewardCoupon
       numeric(1.0), // issuancePerSvRewardCoupon
-      Instant.now().truncatedTo(ChronoUnit.MICROS),
-      Instant.now().truncatedTo(ChronoUnit.MICROS).plusSeconds(600),
+      opensAt,
+      opensAt.plusSeconds(600),
       java.util.Optional.of(numeric(1.0)), // optIssuancePerValidatorFaucetCoupon
       Optional.empty(), // optIssuancePerFeaturedAssetRewardCoupon (CIP-0104)
     )

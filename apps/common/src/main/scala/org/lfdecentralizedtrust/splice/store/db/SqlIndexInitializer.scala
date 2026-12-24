@@ -223,6 +223,18 @@ object SqlIndexInitializer {
           where registered_synchronizer_id is not null
         """,
       ),
+    // Scan's lookup of a beneficiary's SvRewardCoupons by round. Only
+    // SvRewardCoupons set the column, so the template is left out.
+    IndexAction
+      .Create(
+        indexName = "scan_acs_store_sid_mid_srcb_r",
+        createAction = sqlu"""
+          create index concurrently if not exists scan_acs_store_sid_mid_srcb_r
+          on scan_acs_store (store_id, migration_id,
+                             sv_reward_coupon_beneficiary, round)
+          where sv_reward_coupon_beneficiary is not null
+        """,
+      ),
     // the SV app's lookup of a paymaster's MemberTraffic contracts, which have no member, for merging
     IndexAction
       .Create(

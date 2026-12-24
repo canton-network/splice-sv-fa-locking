@@ -608,6 +608,7 @@ class ScanApp(
       tokenStandardTransferInstructionHandler = new HttpTokenStandardTransferInstructionHandler(
         store,
         contractFetcher,
+        packageVersionSupport,
         clock,
         loggerFactory,
       )

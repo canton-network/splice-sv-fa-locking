@@ -60,6 +60,21 @@
     - Traffic-based app rewards no longer count a provider as featured while its featured app right is suspended
       because the provider is underlocked.
 
+    - Scan now stores SV reward coupons, and its transfer factory adds the
+      sender's coupons and their issuing rounds to the choice context of an
+      SV lock `create-lock` request with the `sv-reward-coupon-percentage`
+      memo key. It selects the coupons of issuing rounds that have opened,
+      oldest round first, up to the `maxNumInputs` of the open round in the
+      choice context.
+      A Scan doesn't offer coupons created before it was upgraded; their
+      rounds close within a few round ticks. Until then, and until all SVs'
+      Scans are upgraded, Scans can return different coupons, so a request
+      through the validator's Scan proxy, which needs matching responses from
+      several Scans, can fail.
+      Scan rejects the request (HTTP 400) if no coupon of the sender can be
+      minted, or if the DSO party or the sender hasn't vetted
+      `splice-amulet` 0.1.27.
+
   - Governance locks
 
     - The `cip-127/*` metadata entries (e.g. `cip-127/lock-kind` and `cip-127/lock-status`), which were created by accident in the metadata, are no longer
