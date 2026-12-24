@@ -20,7 +20,13 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
 import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyconfigstate.ExternalPartyConfigState
 import org.lfdecentralizedtrust.splice.scan.store.ScanStore
 import org.lfdecentralizedtrust.splice.scan.util
-import org.lfdecentralizedtrust.splice.store.{ChoiceContextContractFetcher, MiningRoundsStore}
+import org.lfdecentralizedtrust.splice.environment.{DarResources, PackageVersionSupport}
+import org.lfdecentralizedtrust.splice.store.{
+  ChoiceContextContractFetcher,
+  Limit,
+  MiningRoundsStore,
+  PageLimit,
+}
 import org.lfdecentralizedtrust.splice.util.{
   AmuletConfigSchedule,
   AssignedContract,
@@ -43,6 +49,7 @@ import scala.util.{Failure, Success, Try}
 class HttpTokenStandardTransferInstructionHandler(
     store: ScanStore,
     contractFetcher: ChoiceContextContractFetcher,
+    packageVersionSupport: PackageVersionSupport,
     clock: Clock,
     protected val loggerFactory: NamedLoggerFactory,
 )(implicit
@@ -76,7 +83,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 .asRuntimeException()
             )
         }
-        choiceContextBuilder <- getAmuletRulesTransferContextV1(
+        (choiceContextBuilder, openRound) <- getAmuletRulesTransferContextV1(
           body.excludeDebugFields.getOrElse(false)
         )
         dsoRules <- store.getDsoRules()
@@ -90,7 +97,8 @@ class HttpTokenStandardTransferInstructionHandler(
           PartyId.tryFromProtoPrimitive(transferInstr.transfer.receiver),
           transferInstr.transfer.meta,
           body.excludeDebugFields.getOrElse(false),
-        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules, lockedAmulets) => {
+          openRound,
+        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules, lockContext) => {
           val isSelfTransfer = transferInstr.transfer.receiver == transferInstr.transfer.sender
           val kind =
             if (isSelfTransfer) v1.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
@@ -108,7 +116,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 )
                 .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
                 .disclose(externalPartyAmuletRules.contract)
-                .discloseAll(lockedAmulets)
+                .addTransferFactoryLockContext(lockContext)
                 .build(),
             )
           )
@@ -193,7 +201,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 .asRuntimeException()
             )
         }
-        choiceContextBuilder <- getAmuletRulesTransferContextV2(
+        (choiceContextBuilder, openRound) <- getAmuletRulesTransferContextV2(
           body.excludeDebugFields.getOrElse(false)
         )
         dsoRules <- store.getDsoRules()
@@ -211,7 +219,8 @@ class HttpTokenStandardTransferInstructionHandler(
           ),
           transferInstr.transfer.meta,
           body.excludeDebugFields.getOrElse(false),
-        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules, lockedAmulets) => {
+          openRound,
+        )((optTransferPreapproval, optFeaturedAppRight, externalPartyAmuletRules, lockContext) => {
           val isSelfTransfer = transferInstr.transfer.receiver == transferInstr.transfer.sender
           val kind =
             if (isSelfTransfer) v2.definitions.TransferFactoryWithChoiceContext.TransferKind.Self
@@ -229,7 +238,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 )
                 .addFeaturedAppRight(clock, dsoRules.payload, optFeaturedAppRight)
                 .disclose(externalPartyAmuletRules.contract)
-                .discloseAll(lockedAmulets)
+                .addTransferFactoryLockContext(lockContext)
                 .build(),
             )
           )
@@ -323,6 +332,7 @@ class HttpTokenStandardTransferInstructionHandler(
       receiver: PartyId,
       meta: metadatav1.Metadata,
       excludeDebugFields: Boolean,
+      openRound: MiningRoundsStore.OpenMiningRound[AssignedContract],
   )(
       build: (
           Option[ContractWithState[
@@ -334,7 +344,7 @@ class HttpTokenStandardTransferInstructionHandler(
             splice.externalpartyamuletrules.ExternalPartyAmuletRules.ContractId,
             splice.externalpartyamuletrules.ExternalPartyAmuletRules,
           ],
-          Seq[Contract[splice.amulet.LockedAmulet.ContractId, splice.amulet.LockedAmulet]],
+          util.ChoiceContextBuilder.TransferFactoryLockContext,
       ) => FactoryResponse
   )(implicit
       tc: TraceContext
@@ -383,20 +393,105 @@ class HttpTokenStandardTransferInstructionHandler(
             .map(_._2)
         )
         .getOrElse(Future.successful(Seq.empty))
-      // TODO(canton-network/splice-sv-fa-locking#315):
-      // Add sv-reward-coupons, open-round, and issuing-rounds context for SV top-ups
+      optSvRewardCouponTopUp <-
+        if (
+          receiver == GovernanceLockUtil.lockManagerParty &&
+          GovernanceLockUtil.Memo.isSvRewardCouponTopUp(
+            meta.values.getOrDefault(TokenStandardMetadata.reasonMetaKey, "")
+          )
+        ) getSvRewardCouponTopUp(dso, sender, openRound).map(Some(_))
+        else Future.successful(None)
     } yield build(
       optTransferPreapproval,
       optFeaturedAppRight,
       externalPartyAmuletRules,
-      lockedAmulets,
+      util.ChoiceContextBuilder.TransferFactoryLockContext(
+        lockedAmulets,
+        optSvRewardCouponTopUp,
+      ),
     )
 
   }
 
+  /** The sender's SV reward coupons that can be minted now, and their
+    * issuing rounds: coupons of the issuing rounds that have opened, oldest
+    * round first, at most the `maxNumInputs` of the open round in the
+    * context, as the ledger rejects a transfer with more inputs.
+    */
+  private def getSvRewardCouponTopUp(
+      dso: PartyId,
+      sender: PartyId,
+      openRound: MiningRoundsStore.OpenMiningRound[AssignedContract],
+  )(implicit tc: TraceContext): Future[util.ChoiceContextBuilder.SvRewardCouponTopUp] = {
+    val now = clock.now
+    for {
+      featureSupport <- packageVersionSupport.supportsSvRewardCouponTopUps(
+        Seq(dso, sender),
+        now,
+      )
+      _ <-
+        if (featureSupport.supported) Future.unit
+        else
+          Future.failed(
+            io.grpc.Status.FAILED_PRECONDITION
+              .withDescription(
+                s"Funding a governance lock with SV reward coupons needs " +
+                  s"${DarResources.amulet_0_1_27.metadata.name} " +
+                  s"${DarResources.amulet_0_1_27.metadata.version} " +
+                  s"or later, vetted by the DSO party and the sender " +
+                  s"${sender.toProtoPrimitive}."
+              )
+              .asRuntimeException()
+          )
+      maxNumInputs = openRound.payload.transferConfigUsd.maxNumInputs
+      issuingRounds <- store.multiDomainAcsStore.listContracts(
+        splice.round.IssuingMiningRound.COMPANION
+      )
+      openedIssuingRounds = issuingRounds
+        .map(_.contract)
+        .filter(_.payload.opensAt.isBefore(now.toInstant))
+        .map(round => round.payload.round.number.longValue -> round)
+        .toMap
+      coupons <- store.listSvRewardCouponsByBeneficiary(
+        sender,
+        openedIssuingRounds.keys.toSeq.sorted,
+        PageLimit.tryCreate(
+          math.max(1L, math.min(maxNumInputs, Limit.DefaultMaxPageSize.toLong)).toInt
+        ),
+      )
+      _ <-
+        if (coupons.nonEmpty) Future.unit
+        else
+          Future.failed(
+            io.grpc.Status.FAILED_PRECONDITION
+              .withDescription(
+                s"No SV reward coupon of ${sender.toProtoPrimitive} can " +
+                  "be minted now: " +
+                  (if (openedIssuingRounds.isEmpty)
+                     "no issuing round has opened."
+                   else
+                     "none is in an issuing round that has opened " +
+                       "(rounds " +
+                       openedIssuingRounds.keys.toSeq.sorted
+                         .mkString(", ") +
+                       ").")
+              )
+              .asRuntimeException()
+          )
+    } yield util.ChoiceContextBuilder.SvRewardCouponTopUp(
+      svRewardCoupons = coupons.map(_.contract),
+      issuingRounds = coupons
+        .map(_.payload.round.number.longValue)
+        .distinct
+        .flatMap(openedIssuingRounds.get),
+    )
+  }
+
   private def getAmuletRulesTransferContextV1(excludeDebugFields: Boolean)(implicit
       tc: TraceContext
-  ): Future[V1ChoiceContextBuilder] = {
+  ): Future[
+    (V1ChoiceContextBuilder, MiningRoundsStore.OpenMiningRound[AssignedContract])
+  ] = {
     val now = clock.now
     getAmuletRulesTransferContext(now) {
       (amuletRules, newestOpenRound, externalPartyConfigStateO) =>
@@ -418,7 +513,9 @@ class HttpTokenStandardTransferInstructionHandler(
 
   private def getAmuletRulesTransferContextV2(excludeDebugFields: Boolean)(implicit
       tc: TraceContext
-  ): Future[V2ChoiceContextBuilder] = {
+  ): Future[
+    (V2ChoiceContextBuilder, MiningRoundsStore.OpenMiningRound[AssignedContract])
+  ] = {
     val now = clock.now
     getAmuletRulesTransferContext(now) {
       (amuletRules, newestOpenRound, externalPartyConfigStateO) =>
@@ -446,7 +543,7 @@ class HttpTokenStandardTransferInstructionHandler(
       ) => CB
   )(implicit
       tc: TraceContext
-  ): Future[CB] = {
+  ): Future[(CB, MiningRoundsStore.OpenMiningRound[AssignedContract])] = {
     for {
       amuletRules <- store.getAmuletRules()
       newestOpenRound <- store
@@ -460,7 +557,7 @@ class HttpTokenStandardTransferInstructionHandler(
         )
       // TODO(#4950) Don't include amulet rules and newest open round when informees all have vetted the newest version.
       externalPartyConfigStateO <- store.lookupLatestExternalPartyConfigState()
-    } yield build(amuletRules, newestOpenRound, externalPartyConfigStateO)
+    } yield (build(amuletRules, newestOpenRound, externalPartyConfigStateO), newestOpenRound)
   }
 
   private def vestingLockIsNotExpired(

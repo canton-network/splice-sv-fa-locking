@@ -13,6 +13,7 @@ import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.topology.*
 import com.digitalasset.canton.tracing.{NoReportingTracerProvider, TraceContext}
 import com.digitalasset.canton.util.MonadUtil
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.{HasActorSystem, HasExecutionContext, SynchronizerAlias}
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
@@ -45,7 +46,11 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.{
   dsorules as dsorulesCodegen,
   round as roundCodegen,
 }
-import org.lfdecentralizedtrust.splice.environment.{DarResources, RetryProvider}
+import org.lfdecentralizedtrust.splice.environment.{
+  DarResources,
+  PackageVersionSupport,
+  RetryProvider,
+}
 import org.lfdecentralizedtrust.splice.scan.admin.http.HttpTokenStandardTransferInstructionHandler
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanStore, DbScanStoreMetrics, ScanTables}
 import org.lfdecentralizedtrust.splice.scan.store.*
@@ -65,7 +70,7 @@ import java.time.temporal.ChronoUnit
 import java.util.{Collections, Optional}
 import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
-import scala.util.{Failure, Success}
+import scala.util.{Failure, Success, Try}
 import slick.jdbc.canton.ActionBasedSQLInterpolation.Implicits.actionBasedSQLInterpolationCanton
 import org.lfdecentralizedtrust.splice.config.IngestionConfig
 import org.lfdecentralizedtrust.splice.scan.config.AnalyzableTimeWindowConfig
@@ -76,7 +81,7 @@ import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.IngestionSink.I
   UpdateHistoryInitAtLatestPrunedOffset,
 }
 import org.lfdecentralizedtrust.splice.store.db.AcsJdbcTypes.StoreMemberId
-import org.lfdecentralizedtrust.tokenstandard.transferinstruction.v1
+import org.lfdecentralizedtrust.tokenstandard.transferinstruction.{v1, v2}
 
 abstract class ScanStoreTest
     extends StoreTestBase
@@ -443,7 +448,8 @@ abstract class ScanStoreTest
       "return the beneficiary's coupons by round and contract id" in {
         val round3 = svRewardCoupon(3, sv, owner, 10)
         val round1 = svRewardCoupon(1, sv, owner, 10)
-        // A higher contract id than round1, but ingested first
+        // A higher contract id than round1, but ingested first.
+        // Should stil be ordered by contract id.
         val round1Later = svRewardCoupon(1, sv, owner, 10)
         val round2 = svRewardCoupon(2, sv, owner, 10)
         val round5 = svRewardCoupon(5, sv, owner, 10)
@@ -473,7 +479,10 @@ abstract class ScanStoreTest
       }
     }
 
-    def mkTransferInstructionHandler(store: ScanStore) =
+    def mkTransferInstructionHandler(
+        store: ScanStore,
+        packageVersionSupport: PackageVersionSupport = mockPackageVersionSupport(supported = true),
+    ) =
       new HttpTokenStandardTransferInstructionHandler(
         store,
         ChoiceContextContractFetcher.createStoreWithLedgerFallback(
@@ -485,6 +494,7 @@ abstract class ScanStoreTest
           clock,
           loggerFactory,
         ),
+        packageVersionSupport,
         clock,
         loggerFactory,
       )(parallelExecutionContext, NoReportingTracerProvider.tracer)
@@ -666,6 +676,40 @@ abstract class ScanStoreTest
       }
     }
 
+    // A TSv1 factory request for a transfer to `receiver`, by default the
+    // lock manager party
+    def transferFactoryRequestV1(
+        sender: PartyId,
+        amount: BigDecimal,
+        memo: String,
+        receiver: PartyId = GovernanceLockUtil.lockManagerParty,
+    ) = {
+      val choiceArgs = new splice.api.token.transferinstructionv1.TransferFactory_Transfer(
+        dsoParty.toProtoPrimitive,
+        new splice.api.token.transferinstructionv1.Transfer(
+          sender.toProtoPrimitive,
+          receiver.toProtoPrimitive,
+          amount.bigDecimal,
+          new splice.api.token.holdingv1.InstrumentId(dsoParty.toProtoPrimitive, "Amulet"),
+          Instant.EPOCH,
+          time(2).toInstant,
+          Collections.emptyList(),
+          new splice.api.token.metadatav1.Metadata(
+            Map(TokenStandardMetadata.reasonMetaKey -> memo).asJava
+          ),
+        ),
+        new splice.api.token.metadatav1.ExtraArgs(
+          new splice.api.token.metadatav1.ChoiceContext(Collections.emptyMap()),
+          new splice.api.token.metadatav1.Metadata(Collections.emptyMap()),
+        ),
+      )
+      v1.definitions.GetFactoryRequest(
+        choiceArguments = io.circe.parser
+          .parse(choiceArgs.toJson)
+          .fold(err => fail(s"Invalid choice arguments: $err"), identity)
+      )
+    }
+
     "TransferFactory_Transfer for a governance lock" should {
       val owner = userParty(1)
 
@@ -682,25 +726,6 @@ abstract class ScanStoreTest
             GovernanceLockUtil.Memo.lockSubjectKey -> "sv1",
           )
         )
-        val choiceArgs = new splice.api.token.transferinstructionv1.TransferFactory_Transfer(
-          dsoParty.toProtoPrimitive,
-          new splice.api.token.transferinstructionv1.Transfer(
-            owner.toProtoPrimitive,
-            GovernanceLockUtil.lockManagerParty.toProtoPrimitive,
-            BigDecimal(5).bigDecimal,
-            new splice.api.token.holdingv1.InstrumentId(dsoParty.toProtoPrimitive, "Amulet"),
-            Instant.EPOCH,
-            time(2).toInstant,
-            Collections.emptyList(),
-            new splice.api.token.metadatav1.Metadata(
-              Map(TokenStandardMetadata.reasonMetaKey -> memo).asJava
-            ),
-          ),
-          new splice.api.token.metadatav1.ExtraArgs(
-            new splice.api.token.metadatav1.ChoiceContext(Collections.emptyMap()),
-            new splice.api.token.metadatav1.Metadata(Collections.emptyMap()),
-          ),
-        )
         for {
           store <- mkStore()
           _ <- ingestTransferContext(store)
@@ -713,11 +738,7 @@ abstract class ScanStoreTest
           handler = mkTransferInstructionHandler(store)
           result <- handler
             .getTransferFactory(v1.Resource.GetTransferFactoryResponse)(
-              v1.definitions.GetFactoryRequest(
-                choiceArguments = io.circe.parser
-                  .parse(choiceArgs.toJson)
-                  .fold(err => fail(s"Invalid choice arguments: $err"), identity)
-              )
+              transferFactoryRequestV1(owner, BigDecimal(5), memo)
             )(traceContext)
             .transform(Success(_))
         } yield (result, rules, locked)
@@ -741,6 +762,358 @@ abstract class ScanStoreTest
             factory.choiceContext.disclosedContracts.map(_.contractId) should not contain
               locked.contractId.contractId
           }
+        }
+      }
+    }
+
+    "TransferFactory_Transfer for an SV reward coupon top-up" should {
+      val owner = userParty(1)
+      val sv = userParty(2)
+      val opened = Instant.EPOCH.minusSeconds(60)
+      val notYetOpened = Instant.EPOCH.plusSeconds(60)
+
+      def topUpMemo(
+          lockKind: GovernanceLockUtil.LockKind = GovernanceLockUtil.LockKind.SuperValidator,
+          withPercentage: Boolean = true,
+      ) =
+        GovernanceLockUtil.Memo.encodeFields(
+          Map(
+            GovernanceLockUtil.Memo.requestKey ->
+              GovernanceLockUtil.Memo.createLockRequest,
+            GovernanceLockUtil.Memo.lockKindKey -> lockKind.kind,
+            GovernanceLockUtil.Memo.lockSubjectKey -> "sv1",
+          ) ++ Option
+            .when(withPercentage)(
+              GovernanceLockUtil.Memo.svRewardCouponPercentageKey -> "0.25"
+            )
+            .toList
+        )
+
+      def transferFactoryRequestV2(memo: String) = {
+        def account(party: PartyId) =
+          new splice.api.token.holdingv2.Account(
+            Optional.of(party.toProtoPrimitive),
+            Optional.empty(),
+            "",
+          )
+        val choiceArgs =
+          new splice.api.token.transferinstructionv2.TransferFactory_Transfer(
+            new splice.api.token.transferinstructionv2.Transfer(
+              account(owner),
+              account(GovernanceLockUtil.lockManagerParty),
+              BigDecimal(0).bigDecimal,
+              new splice.api.token.holdingv2.InstrumentId(
+                dsoParty.toProtoPrimitive,
+                "Amulet",
+              ),
+              Instant.EPOCH,
+              time(2).toInstant,
+              Collections.emptyList(),
+              new splice.api.token.metadatav1.Metadata(
+                Map(TokenStandardMetadata.reasonMetaKey -> memo).asJava
+              ),
+            ),
+            List(owner.toProtoPrimitive).asJava,
+            new splice.api.token.metadatav1.ExtraArgs(
+              new splice.api.token.metadatav1.ChoiceContext(
+                Collections.emptyMap()
+              ),
+              new splice.api.token.metadatav1.Metadata(Collections.emptyMap()),
+            ),
+          )
+        v2.definitions.GetFactoryRequest(
+          choiceArguments = io.circe.parser
+            .parse(choiceArgs.toJson)
+            .fold(err => fail(s"Invalid choice arguments: $err"), identity)
+        )
+      }
+
+      final case class FactoryContext(
+          contractIdLists: Map[String, Seq[String]],
+          disclosed: Seq[String],
+      )
+
+      def factoryContext(
+          choiceContextData: io.circe.Json,
+          disclosed: Seq[String],
+      ) =
+        FactoryContext(
+          splice.api.token.metadatav1.ChoiceContext
+            .fromJson(choiceContextData.noSpaces)
+            .values
+            .asScala
+            .toMap
+            .collect {
+              case (
+                    contextKey,
+                    list: splice.api.token.metadatav1.anyvalue.AV_List,
+                  ) =>
+                contextKey -> list.listValue.asScala.toSeq.map {
+                  case cid: splice.api.token.metadatav1.anyvalue.AV_ContractId =>
+                    cid.contractIdValue.contractId
+                  case other => fail(s"Expected a contract id, got $other")
+                }
+            },
+          disclosed,
+        )
+
+      def mkTopUpHandler(
+          issuingRounds: Seq[Contract[
+            splice.round.IssuingMiningRound.ContractId,
+            splice.round.IssuingMiningRound,
+          ]],
+          coupons: Seq[Contract[
+            splice.amulet.SvRewardCoupon.ContractId,
+            splice.amulet.SvRewardCoupon,
+          ]],
+          packageVersionSupport: PackageVersionSupport,
+          latestOpenRoundMaxNumInputs: Long = 10,
+      ): Future[HttpTokenStandardTransferInstructionHandler] =
+        for {
+          store <- mkStore()
+          _ <- dummyDomain.create(amuletRules())(store.multiDomainAcsStore)
+          _ <- MonadUtil.sequentialTraverse((0L to 2L).toList)(round =>
+            dummyDomain.create(
+              openMiningRound(
+                dsoParty,
+                round,
+                1.0,
+                opensAt = Instant.EPOCH,
+                // Round 2 is the latest usable one
+                maxNumInputs = if (round == 2L) latestOpenRoundMaxNumInputs else 10L,
+              )
+            )(store.multiDomainAcsStore)
+          )
+          _ <- dummyDomain.create(externalPartyAmuletRules())(
+            store.multiDomainAcsStore
+          )
+          _ <- dummyDomain.create(dsoRules(dsoParty))(store.multiDomainAcsStore)
+          _ <- MonadUtil.sequentialTraverse(issuingRounds)(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+          _ <- MonadUtil.sequentialTraverse(coupons)(
+            dummyDomain.create(_)(store.multiDomainAcsStore)
+          )
+        } yield mkTransferInstructionHandler(store, packageVersionSupport)
+
+      def getFactoryContext(
+          handler: HttpTokenStandardTransferInstructionHandler,
+          memo: String = topUpMemo(),
+          receiver: PartyId = GovernanceLockUtil.lockManagerParty,
+          useV2: Boolean = false,
+      ): Future[Try[FactoryContext]] =
+        (
+          if (useV2)
+            handler
+              .getTransferFactory(v2.Resource.GetTransferFactoryResponse)(
+                transferFactoryRequestV2(memo)
+              )(traceContext)
+              .map {
+                case v2.Resource.GetTransferFactoryResponseOK(factory) =>
+                  factoryContext(
+                    factory.choiceContext.choiceContextData,
+                    factory.choiceContext.disclosedContracts.map(_.contractId),
+                  )
+                case other => fail(s"Unexpected response: $other")
+              }
+          else
+            handler
+              .getTransferFactory(v1.Resource.GetTransferFactoryResponse)(
+                transferFactoryRequestV1(owner, BigDecimal(0), memo, receiver)
+              )(traceContext)
+              .map {
+                case v1.Resource.GetTransferFactoryResponseOK(factory) =>
+                  factoryContext(
+                    factory.choiceContext.choiceContextData,
+                    factory.choiceContext.disclosedContracts.map(_.contractId),
+                  )
+                case other => fail(s"Unexpected response: $other")
+              }
+        ).transform(Success(_))
+
+      def getTopUpFactory(
+          issuingRounds: Seq[Contract[
+            splice.round.IssuingMiningRound.ContractId,
+            splice.round.IssuingMiningRound,
+          ]],
+          coupons: Seq[Contract[
+            splice.amulet.SvRewardCoupon.ContractId,
+            splice.amulet.SvRewardCoupon,
+          ]],
+          packageVersionSupport: PackageVersionSupport,
+          latestOpenRoundMaxNumInputs: Long = 10,
+          useV2: Boolean = false,
+      ): Future[Try[FactoryContext]] =
+        mkTopUpHandler(
+          issuingRounds,
+          coupons,
+          packageVersionSupport,
+          latestOpenRoundMaxNumInputs,
+        ).flatMap(getFactoryContext(_, useV2 = useV2))
+
+      def ids(contracts: Contract[?, ?]*) =
+        contracts.map(_.contractId.contractId)
+
+      "add the coupons of opened issuing rounds, and only their rounds" in {
+        val round1 = issuingMiningRound(dsoParty, 1, opensAt = opened)
+        val round2 = issuingMiningRound(dsoParty, 2, opensAt = opened)
+        val round4 = issuingMiningRound(dsoParty, 4, opensAt = notYetOpened)
+        val round5 = issuingMiningRound(dsoParty, 5, opensAt = opened)
+        val coupon1 = svRewardCoupon(1, sv, owner, 10)
+        val coupon2 = svRewardCoupon(2, sv, owner, 10)
+        // round 3 has no issuing round, and round 4 hasn't opened
+        val coupon3 = svRewardCoupon(3, sv, owner, 10)
+        val coupon4 = svRewardCoupon(4, sv, owner, 10)
+        val otherBeneficiary = svRewardCoupon(5, sv, userParty(3), 10)
+        val versionSupport = mockPackageVersionSupport(supported = true)
+        getTopUpFactory(
+          Seq(round1, round2, round4, round5),
+          Seq(coupon2, coupon1, coupon3, coupon4, otherBeneficiary),
+          versionSupport,
+        ).map { result =>
+          verify(versionSupport)
+            .supportsSvRewardCouponTopUps(
+              eqTo(Seq(dsoParty, owner)),
+              any[CantonTimestamp],
+            )(any[TraceContext])
+            .discard
+          val context = result.success.value
+          context.contractIdLists.get("sv-reward-coupons") shouldBe
+            Some(ids(coupon1, coupon2))
+          context.contractIdLists.get("issuing-rounds") shouldBe
+            Some(ids(round1, round2))
+          context.disclosed should contain allElementsOf ids(round1, round2)
+          context.disclosed should contain noElementsOf
+            ids(round4, round5, coupon1, coupon2)
+        }
+      }
+
+      "add the coupons to a V2 transfer factory request" in {
+        val round1 = issuingMiningRound(dsoParty, 1, opensAt = opened)
+        val coupon1 = svRewardCoupon(1, sv, owner, 10)
+        getTopUpFactory(
+          Seq(round1),
+          Seq(coupon1),
+          mockPackageVersionSupport(supported = true),
+          useV2 = true,
+        ).map { result =>
+          val context = result.success.value
+          context.contractIdLists.get("sv-reward-coupons") shouldBe
+            Some(ids(coupon1))
+          context.contractIdLists.get("issuing-rounds") shouldBe
+            Some(ids(round1))
+          context.disclosed should contain(round1.contractId.contractId)
+        }
+      }
+
+      "add at most maxNumInputs of the open round coupons, oldest first" in {
+        // The AmuletRules and the older open rounds allow 10 inputs, the
+        // latest usable open round 4
+        val rounds =
+          (1L to 3L).map(issuingMiningRound(dsoParty, _, opensAt = opened))
+        // Lower contract ids than the coupons of round 1
+        val coupons2 = (1 to 2).map(_ => svRewardCoupon(2, sv, owner, 10))
+        val coupons1 = (1 to 3).map(_ => svRewardCoupon(1, sv, owner, 10))
+        val coupon3 = svRewardCoupon(3, sv, owner, 10)
+        getTopUpFactory(
+          rounds,
+          coupons2 ++ coupons1 :+ coupon3,
+          mockPackageVersionSupport(supported = true),
+          latestOpenRoundMaxNumInputs = 4,
+        ).map { result =>
+          val context = result.success.value
+          // Round 1's coupons, then round 2's lower contract id
+          context.contractIdLists.get("sv-reward-coupons") shouldBe
+            Some(ids((coupons1 :+ coupons2(0))*))
+          context.contractIdLists.get("issuing-rounds") shouldBe
+            Some(ids(rounds(0), rounds(1)))
+        }
+      }
+
+      "fail if no coupon of the sender can be minted" in {
+        getTopUpFactory(
+          Seq(issuingMiningRound(dsoParty, 1, opensAt = opened)),
+          Seq(svRewardCoupon(2, sv, owner, 10)),
+          mockPackageVersionSupport(supported = true),
+        ).map { result =>
+          inside(result) { case Failure(e: StatusRuntimeException) =>
+            e.getStatus.getCode shouldBe Status.Code.FAILED_PRECONDITION
+            e.getStatus.getDescription should include(
+              s"No SV reward coupon of ${owner.toProtoPrimitive} can be minted"
+            )
+          }
+        }
+      }
+
+      "fail if no issuing round has opened" in {
+        getTopUpFactory(
+          Seq(issuingMiningRound(dsoParty, 1, opensAt = notYetOpened)),
+          Seq(svRewardCoupon(1, sv, owner, 10)),
+          mockPackageVersionSupport(supported = true),
+        ).map { result =>
+          inside(result) { case Failure(e: StatusRuntimeException) =>
+            e.getStatus.getCode shouldBe Status.Code.FAILED_PRECONDITION
+            e.getStatus.getDescription should include(
+              "no issuing round has opened"
+            )
+          }
+        }
+      }
+
+      "fail if splice-amulet 0.1.27 is not vetted" in {
+        getTopUpFactory(
+          Seq(issuingMiningRound(dsoParty, 1, opensAt = opened)),
+          Seq(svRewardCoupon(1, sv, owner, 10)),
+          mockPackageVersionSupport(supported = false),
+        ).map { result =>
+          inside(result) { case Failure(e: StatusRuntimeException) =>
+            e.getStatus.getCode shouldBe Status.Code.FAILED_PRECONDITION
+            e.getStatus.getDescription should include("splice-amulet 0.1.27")
+          }
+        }
+      }
+
+      "add no coupons to other requests" in {
+        val lockManager = GovernanceLockUtil.lockManagerParty
+        // (request, memo, receiver)
+        val otherRequests = Seq(
+          ("no percentage", topUpMemo(withPercentage = false), lockManager),
+          (
+            "an FA lock",
+            topUpMemo(lockKind = GovernanceLockUtil.LockKind.FeaturedApp),
+            lockManager,
+          ),
+          (
+            "no CIP-127 prefix",
+            topUpMemo().stripPrefix(GovernanceLockUtil.memoPrefix),
+            lockManager,
+          ),
+          ("another receiver", topUpMemo(), userParty(3)),
+        )
+        val versionSupport = mockPackageVersionSupport(supported = true)
+        for {
+          handler <- mkTopUpHandler(
+            Seq(issuingMiningRound(dsoParty, 1, opensAt = opened)),
+            Seq(svRewardCoupon(1, sv, owner, 10)),
+            versionSupport,
+          )
+          _ <- MonadUtil.sequentialTraverse(otherRequests) { case (request, memo, receiver) =>
+            getFactoryContext(handler, memo, receiver).map { result =>
+              clue(request) {
+                val lists = result.success.value.contractIdLists
+                lists.get("sv-reward-coupons") shouldBe None
+                lists.get("issuing-rounds") shouldBe None
+              }
+            }
+          }
+        } yield {
+          verify(versionSupport, never)
+            .supportsSvRewardCouponTopUps(
+              any[Seq[PartyId]],
+              any[CantonTimestamp],
+            )(any[TraceContext])
+            .discard
+          succeed
         }
       }
     }
@@ -1235,6 +1608,23 @@ abstract class ScanStoreTest
       }
     }
   }
+
+  /** Answers the SV reward coupon top-up check with `supported`. */
+  def mockPackageVersionSupport(supported: Boolean): PackageVersionSupport = {
+    val versionSupport = mock[PackageVersionSupport]
+    when(
+      versionSupport.supportsSvRewardCouponTopUps(
+        any[Seq[PartyId]],
+        any[CantonTimestamp],
+      )(any[TraceContext])
+    ).thenReturn(
+      Future.successful(
+        PackageVersionSupport.FeatureSupport(supported, Seq.empty)
+      )
+    )
+    versionSupport
+  }
+
   def mkVoteRequests(): Vector[Contract[VoteRequest.ContractId, VoteRequest]] = {
     val voteRequestContract1 = voteRequest(
       requester = userParty(1),
