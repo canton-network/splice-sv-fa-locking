@@ -816,7 +816,6 @@ class GovernanceLockIntegrationTest
       issuancePerSvRewardCoupon: BigDecimal,
   )(implicit env: SpliceTestConsoleEnvironment): Unit = {
     val alice = RichPartyId.local(aliceParty)
-    // A subject of its own, so no lock of an earlier test case is merged
     val topUpLockSubject = "sv-coupon-top-up"
     val topUpLockSpecification =
       new gl.governancelockspecification.GLS_FullLock(
