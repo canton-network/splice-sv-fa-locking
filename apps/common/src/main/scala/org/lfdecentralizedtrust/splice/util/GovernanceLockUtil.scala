@@ -222,21 +222,24 @@ object GovernanceLockUtil {
     def encodeFields(fields: Fields): String =
       memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
 
+    /** Parses the `key=value` fields of a memo. Accepts exactly the memos
+      * the ledger accepts, so Scan adds the contracts a request needs
+      * whenever the ledger can execute it: an empty value (`note=`) is
+      * valid, and a repeated key is an error.
+      */
     def parseFields(memo: String): Either[String, Fields] =
       memo
         .stripPrefix(memoPrefix)
         .split('&')
         .toList
         .traverse(field =>
-          // Keeps an empty value (e.g. `note=`), as the ledger's memo parser
-          // does.
+          // `-1` keeps an empty value
           field.split("=", -1) match {
             case Array(k, v) => Right((k, v))
             case _ => Left(s"Expected `key=value`, got: $field")
           }
         )
         .flatMap(_.foldLeftM(Map.empty: Fields) { case (fields, (k, v)) =>
-          // Rejects a repeated key, as the ledger's memo parser does.
           Either.cond(
             !fields.contains(k),
             fields + (k -> v),
