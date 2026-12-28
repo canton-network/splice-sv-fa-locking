@@ -449,7 +449,7 @@ abstract class ScanStoreTest
         val round3 = svRewardCoupon(3, sv, owner, 10)
         val round1 = svRewardCoupon(1, sv, owner, 10)
         // A higher contract id than round1, but ingested first.
-        // Should stil be ordered by contract id.
+        // Should still be ordered by contract id.
         val round1Later = svRewardCoupon(1, sv, owner, 10)
         val round2 = svRewardCoupon(2, sv, owner, 10)
         val round5 = svRewardCoupon(5, sv, owner, 10)
