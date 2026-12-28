@@ -733,6 +733,9 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
           }
         ),
         "no CIP-127 prefix" -> memo(topUpFields).stripPrefix(glu.memoPrefix),
+        "a duplicate request key" -> memo(
+          (requestKey -> unlockRequest) +: topUpFields
+        ),
       ).foreach { case (description, memoString) =>
         withClue(description) {
           isSvRewardCouponTopUp(memoString) shouldBe false

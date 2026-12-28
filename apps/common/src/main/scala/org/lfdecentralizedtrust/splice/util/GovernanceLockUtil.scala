@@ -3,6 +3,7 @@
 package org.lfdecentralizedtrust.splice.util
 
 import cats.syntax.either.*
+import cats.syntax.foldable.*
 import cats.syntax.show.*
 import cats.syntax.traverse.*
 import com.digitalasset.canton.topology.PartyId
@@ -227,14 +228,21 @@ object GovernanceLockUtil {
         .split('&')
         .toList
         .traverse(field =>
-          // Keeps an empty value, i.e ("note="), as the ledger's memo parser
-          // does. We don't want fail parsing here when the DAML parser doesn't.
+          // Keeps an empty value (e.g. `note=`), as the ledger's memo parser
+          // does.
           field.split("=", -1) match {
             case Array(k, v) => Right((k, v))
             case _ => Left(s"Expected `key=value`, got: $field")
           }
         )
-        .map(_.toMap)
+        .flatMap(_.foldLeftM(Map.empty: Fields) { case (fields, (k, v)) =>
+          // Rejects a repeated key, as the ledger's memo parser does.
+          Either.cond(
+            !fields.contains(k),
+            fields + (k -> v),
+            s"Duplicate key in memo: $k",
+          )
+        })
 
     private def parseRequiredField[A](fields: Fields, key: String)(
         parse: String => Either[String, A]
