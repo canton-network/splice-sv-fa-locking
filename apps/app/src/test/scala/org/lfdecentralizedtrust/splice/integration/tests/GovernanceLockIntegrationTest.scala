@@ -43,6 +43,10 @@ class GovernanceLockIntegrationTest
     EnvironmentDefinition
       .simpleTopology1Sv(this.getClass.getSimpleName)
       // Disable automerging to avoid a race with custom controllers proposals
+      // and so the SV coupon top-up case finds unminted coupons.
+      //
+      // TODO(canton-network/splice-sv-fa-locking#314): use `skip-minting`
+      //  for the coupon top-up case instead of relying on this pause.
       .addConfigTransforms((_, config) =>
         ConfigTransforms.updateAutomationConfig(ConfigTransforms.ConfigurableApp.Validator)(
           _.withPausedTrigger[CollectRewardsAndMergeAmuletsTrigger]
