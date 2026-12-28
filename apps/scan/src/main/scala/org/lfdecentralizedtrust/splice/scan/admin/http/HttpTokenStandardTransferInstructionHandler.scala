@@ -350,6 +350,8 @@ class HttpTokenStandardTransferInstructionHandler(
       tc: TraceContext
   ): Future[FactoryResponse] = {
     for {
+      // FIXME(canton-network/splice#9316): drop this lookup, whose result is
+      //  discarded; the callers already pass in its open round.
       _ <- getAmuletRulesTransferContextV1(excludeDebugFields)
       externalPartyAmuletRules <- store.getExternalPartyAmuletRules()
       // pre-approval and featured app rights are only provided if they exist and are required
