@@ -736,6 +736,7 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
         "a duplicate request key" -> memo(
           (requestKey -> unlockRequest) +: topUpFields
         ),
+        "a trailing &" -> (memo(topUpFields) + "&"),
       ).foreach { case (description, memoString) =>
         withClue(description) {
           isSvRewardCouponTopUp(memoString) shouldBe false

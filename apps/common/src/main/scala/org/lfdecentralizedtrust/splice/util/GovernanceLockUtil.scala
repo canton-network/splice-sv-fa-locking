@@ -230,7 +230,8 @@ object GovernanceLockUtil {
     def parseFields(memo: String): Either[String, Fields] =
       memo
         .stripPrefix(memoPrefix)
-        .split('&')
+        // `-1` keeps a trailing empty field, which the ledger rejects
+        .split("&", -1)
         .toList
         .traverse(field =>
           // `-1` keeps an empty value
