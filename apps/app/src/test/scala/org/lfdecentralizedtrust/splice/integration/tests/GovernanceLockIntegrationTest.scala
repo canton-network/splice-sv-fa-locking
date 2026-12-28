@@ -31,6 +31,8 @@ import java.time.Duration
 import java.util.Optional
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
+import scala.util.Try
+import scala.util.control.NonFatal
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25
 class GovernanceLockIntegrationTest
@@ -749,8 +751,9 @@ class GovernanceLockIntegrationTest
       val aliceParty =
         onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       // Round numbers far ahead of the network's rounds, which the round
-      // automation does not reach; the case archives them at its end, even
-      // if a step fails
+      // automation does not reach. The case archives the issuing round at its
+      // end, even if a step fails, so Scan offers no coupon of these rounds to
+      // later cases.
       val issuingRoundNumber = 1000000L
       val notIssuingRoundNumber = 2000000L
       val issuancePerSvRewardCoupon = BigDecimal(100)
@@ -773,16 +776,7 @@ class GovernanceLockIntegrationTest
       val couponOfNotIssuingRound =
         svRewardCoupon(aliceParty, notIssuingRoundNumber, weight = 10)
 
-      try
-        topUpSvLockWithSvRewardCoupons(
-          aliceParty,
-          issuingRound,
-          issuingRoundNumber,
-          couponOfNotIssuingRound,
-          notIssuingRoundNumber,
-          issuancePerSvRewardCoupon,
-        )
-      finally
+      def archiveIssuingRoundAndCouponLeft(): Unit = {
         actAndCheck(
           "the DSO party archives the issuing round and the coupon left, so " +
             "later test cases don't see them", {
@@ -802,6 +796,26 @@ class GovernanceLockIntegrationTest
               )
               .futureValue shouldBe empty,
         )
+        ()
+      }
+
+      try
+        topUpSvLockWithSvRewardCoupons(
+          aliceParty,
+          issuingRound,
+          issuingRoundNumber,
+          couponOfNotIssuingRound,
+          notIssuingRoundNumber,
+          issuancePerSvRewardCoupon,
+        )
+      catch {
+        // A cleanup failure must not replace the step's failure
+        case NonFatal(e) =>
+          Try(archiveIssuingRoundAndCouponLeft()).failed
+            .foreach(e.addSuppressed)
+          throw e
+      }
+      archiveIssuingRoundAndCouponLeft()
     }
 
   /** Alice tops up a new SV lock with her SV reward coupons of
