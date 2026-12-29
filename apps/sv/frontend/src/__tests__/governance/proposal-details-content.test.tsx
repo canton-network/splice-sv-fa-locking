@@ -868,6 +868,45 @@ describe('Proposal Details Content', () => {
     expect(screen.queryByText('JSON')).not.toBeInTheDocument();
     expect(screen.getByTestId('json-diffs-details')).not.toBeVisible();
   });
+
+  test('should mark unknown switch-over keys in dso rules config changes', async () => {
+    const switchOverDetails = {
+      actionName: 'Set DSO Rules Configuration',
+      action: 'SRARC_SetConfig',
+      proposal: {
+        configChanges: [
+          {
+            label: 'SV Operations Switch-Over Times',
+            fieldName: 'svOperationsSwitchOverTimes',
+            currentValue: '',
+            newValue: JSON.stringify({
+              'amulet-v2': '2027-01-02T00:00:00Z',
+              'cip-104/use-amended-calculation-after': '2027-01-02T00:00:00Z',
+            }),
+          },
+        ],
+      },
+    } as ProposalDetails;
+
+    render(
+      <Wrapper>
+        <ProposalDetailsContent
+          currentSvPartyId={voteRequest.votingInformation.requester}
+          contractId={voteRequest.contractId}
+          proposalDetails={switchOverDetails}
+          votingInformation={voteRequest.votingInformation}
+          votes={voteRequest.votes}
+        />
+      </Wrapper>
+    );
+
+    expect(
+      await screen.findByTestId('switchover-unknown-key-amulet-v2', {}, { timeout: 5000 })
+    ).toHaveTextContent('Unknown key');
+    expect(
+      screen.queryByTestId('switchover-unknown-key-cip-104/use-amended-calculation-after')
+    ).not.toBeInTheDocument();
+  });
 });
 
 const votesData = [
