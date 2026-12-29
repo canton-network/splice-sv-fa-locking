@@ -428,17 +428,30 @@ object GovernanceLockUtil {
         }
       } yield result
 
+    private def parseSvRewardCouponPercentage(
+        fields: Fields
+    ): Either[String, BigDecimal] =
+      parseRequiredField(fields, svRewardCouponPercentageKey)(s =>
+        Codec
+          .decode(Codec.BigDecimal)(s)
+          .filterOrElse(
+            percentage => percentage > 0 && percentage <= 1,
+            s"Must be greater than 0.0 and at most 1.0, got: $s",
+          )
+          .leftMap(error => s"Error in memo key '$svRewardCouponPercentageKey': $error")
+      )
+
     /** Whether the memo requests an SV lock `create-lock` funded by the
       * sender's SV reward coupons, which needs the coupons and their issuing
-      * rounds in the choice context. The ledger checks the percentage, and
-      * rejects the key in a `create-lock` of another lock kind.
+      * rounds in the choice context. The ledger rejects the key in a
+      * `create-lock` of another lock kind.
       */
     def isSvRewardCouponTopUp(memo: String): Boolean =
       memo.startsWith(memoPrefix) &&
         parseFields(memo).exists(fields =>
           fields.get(requestKey).contains(createLockRequest) &&
             fields.get(lockKindKey).contains(LockKind.SuperValidator.kind) &&
-            fields.contains(svRewardCouponPercentageKey)
+            parseSvRewardCouponPercentage(fields).isRight
         )
   }
 }

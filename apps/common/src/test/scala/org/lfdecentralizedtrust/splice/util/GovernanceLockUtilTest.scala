@@ -710,10 +710,20 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
     def memo(fields: Seq[(String, String)]): String =
       glu.memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
 
+    def withPercentage(percentage: String): Seq[(String, String)] =
+      topUpFields.map {
+        case (`svRewardCouponPercentageKey`, _) =>
+          svRewardCouponPercentageKey -> percentage
+        case field => field
+      }
+
     "accept an SV lock create-lock request with the percentage" in {
       isSvRewardCouponTopUp(memo(topUpFields)) shouldBe true
       withClue("with an extra key whose value is empty") {
         isSvRewardCouponTopUp(memo(topUpFields :+ ("note" -> ""))) shouldBe true
+      }
+      withClue("with a percentage of 1") {
+        isSvRewardCouponTopUp(memo(withPercentage("1.0"))) shouldBe true
       }
     }
 
@@ -737,6 +747,11 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
           (requestKey -> unlockRequest) +: topUpFields
         ),
         "a trailing &" -> (memo(topUpFields) + "&"),
+        "a percentage that is not a Decimal" -> memo(withPercentage("half")),
+        "a percentage without an integer part" -> memo(withPercentage(".5")),
+        "a negative percentage" -> memo(withPercentage("-0.1")),
+        "a percentage of 0" -> memo(withPercentage("0.0")),
+        "a percentage above 1" -> memo(withPercentage("1.1")),
       ).foreach { case (description, memoString) =>
         withClue(description) {
           isSvRewardCouponTopUp(memoString) shouldBe false
