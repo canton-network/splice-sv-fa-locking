@@ -1255,7 +1255,12 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
 
   "ScanEventStore cap gating" should {
 
-    "hold back events until the extras ingestion signal catches up" in {
+    // These cold-start tests rely on the in-memory refs being unset; the
+    // verdict/update signals then fall back to the per-migration DB max,
+    // which (since we just inserted at recordTs) is `Some(recordTs)`.
+    // Only the extras signal stays `None`, pinning the cap at `MinValue`.
+
+    "hold back batch getEventsWithExtras until the extras signal catches up" in {
       for {
         ctx <- newEventStore()
         recordTs = CantonTimestamp.now()
@@ -1278,6 +1283,29 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
       } yield {
         beforeAdvance shouldBe empty
         afterAdvance.size shouldBe 1
+      }
+    }
+
+    "hold back single-event getEventByUpdateIdWithExtras until the extras signal catches up" in {
+      for {
+        ctx <- newEventStore()
+        recordTs = CantonTimestamp.now()
+        tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
+        _ <- ctx.verdictStore.insertVerdictAndTransactionViews(
+          Seq(mkVerdict(ctx.verdictStore, tx.getUpdateId, recordTs) -> ((_: Long) => Seq.empty))
+        )
+        beforeAdvance <- ctx.eventStore.getEventByUpdateIdWithExtras(
+          tx.getUpdateId,
+          domainMigrationId,
+        )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(recordTs)
+        afterAdvance <- ctx.eventStore.getEventByUpdateIdWithExtras(
+          tx.getUpdateId,
+          domainMigrationId,
+        )
+      } yield {
+        beforeAdvance shouldBe None
+        afterAdvance should not be empty
       }
     }
   }
@@ -1450,6 +1478,10 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     )
   }
 
+  /** Inserts a verdict and advances the extras ingestion ref — a test
+    * coupling, not a production invariant. See the `"cap gating"` tests
+    * for how to drive the two pipelines independently.
+    */
   private def insertVerdict(
       ctx: EventStoreCtx,
       updateId: String,
@@ -1485,8 +1517,6 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         )
       )
     }
-    // Mirror production: a verdict at recordTs implies extras ingestion
-    // has observed events up to that record time too.
     ctx.extraActivityIngestion.advanceLastIngestedRecordTime(recordTs)
     verdictStore.insertVerdictAndTransactionViews(Seq(verdict -> mkViews))
   }
