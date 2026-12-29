@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.scan.store
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.tracing.TraceContext
+import org.lfdecentralizedtrust.splice.scan.automation.ScanExtraActivityIngestionService
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbAppActivityRecordStore,
   DbExtraActivityRecordStore,
@@ -24,6 +25,7 @@ class ScanEventStore(
     val verdictStore: DbScanVerdictStore,
     val updateHistory: UpdateHistory,
     val extraActivityRecordStore: DbExtraActivityRecordStore,
+    val extraActivityIngestion: ScanExtraActivityIngestionService,
     protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -47,6 +49,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
+        extraActivityIngestion.lastIngestedRecordTime,
         currentMigrationId,
       )
       (verdictO, updateO) <- {
@@ -77,6 +80,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
+        extraActivityIngestion.lastIngestedRecordTime,
         currentMigrationId,
       )
       (verdictO, updateO) <- {
@@ -116,6 +120,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
+        extraActivityIngestion.lastIngestedRecordTime,
         currentMigrationId,
       )
       (updatesAll, verdictsAll) <- {
@@ -154,6 +159,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
+        extraActivityIngestion.lastIngestedRecordTime,
         currentMigrationId,
       )
       (updatesAll, verdictsAll) <- {
@@ -193,6 +199,7 @@ class ScanEventStore(
     resolveCurrentMigrationCap(
       verdictStore.lastIngestedRecordTime,
       updateHistory.lastIngestedRecordTime,
+      extraActivityIngestion.lastIngestedRecordTime,
       currentMigrationId,
     ).map(ts => if (ts == CantonTimestamp.MinValue) None else Some(ts))
 
@@ -212,14 +219,12 @@ class ScanEventStore(
         CantonTimestamp.ofEpochMicro(micros) -> record
       })
 
-  /** TODO(#249): extend with `extras.lastIngestedRecordTime` once
-    * `ScanExtraActivityIngestionService` lands, so `getEvents` also holds
-    * back until the extras side has caught up.
-    */
-  // Get values from in-memory refs, fallsback to DB read.
+  // Verdict and update signals fall back to the DB max; extras has no fallback,
+  // so a fresh process surfaces no events until its first ingested batch.
   private def resolveCurrentMigrationCap(
       memVerdictRt: Option[CantonTimestamp],
       memUpdateRt: Option[CantonTimestamp],
+      memExtrasRt: Option[CantonTimestamp],
       currentMigrationId: Long,
   )(implicit tc: TraceContext): Future[CantonTimestamp] = {
     val verdictF = memVerdictRt match {
@@ -233,7 +238,13 @@ class ScanEventStore(
     for {
       v <- verdictF
       u <- updateF
-    } yield ScanEventStore.getCurrentMigrationCap(v, u)
+    } yield {
+      val cap = ScanEventStore.getCurrentMigrationCap(v, u, memExtrasRt)
+      logger.debug(
+        s"resolveCurrentMigrationCap=$cap pinned by ${ScanEventStore.pinningSignal(v, u, memExtrasRt)}"
+      )
+      cap
+    }
   }
 
   // Verdict's recordTime wins when both are present; falls back to the update.
@@ -289,14 +300,32 @@ object ScanEventStore {
     }
   }
 
-  // For the currentMigrationId we expect data to be present in both tables
-  // In case data in either table is missing for currentMigrationId, no events would be returned
+  // All three ingestion signals must have caught up; if any is missing,
+  // we return MinValue (no events surface) for safety.
   def getCurrentMigrationCap(
       verdictMaxRt: Option[CantonTimestamp],
       updateMaxRt: Option[CantonTimestamp],
-  ): CantonTimestamp = (verdictMaxRt, updateMaxRt) match {
-    case (Some(v), Some(u)) => if (v < u) v else u
+      extrasMaxRt: Option[CantonTimestamp],
+  ): CantonTimestamp = (verdictMaxRt, updateMaxRt, extrasMaxRt) match {
+    case (Some(v), Some(u), Some(e)) =>
+      val vu = if (v < u) v else u
+      if (vu < e) vu else e
     case _ => CantonTimestamp.MinValue
+  }
+
+  // Names the signal (verdict/update/extras) whose timestamp pins the cap.
+  def pinningSignal(
+      verdictMaxRt: Option[CantonTimestamp],
+      updateMaxRt: Option[CantonTimestamp],
+      extrasMaxRt: Option[CantonTimestamp],
+  ): String = (verdictMaxRt, updateMaxRt, extrasMaxRt) match {
+    case (Some(v), Some(u), Some(e)) =>
+      if (v <= u && v <= e) "verdict"
+      else if (u <= e) "update"
+      else "extras"
+    case (None, _, _) => "verdict=None"
+    case (_, None, _) => "update=None"
+    case (_, _, None) => "extras=None"
   }
 
 }

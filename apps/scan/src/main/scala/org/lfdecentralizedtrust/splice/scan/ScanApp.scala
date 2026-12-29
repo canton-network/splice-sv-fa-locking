@@ -497,12 +497,6 @@ class ScanApp(
         appActivityRecordStore,
         loggerFactory,
       )(ec)
-      scanEventStore = new ScanEventStore(
-        scanVerdictStore,
-        updateHistory,
-        extraActivityRecordStore,
-        loggerFactory,
-      )(ec)
       _ <- appInitStep("Wait until there is an OpenMiningRound contract") {
         retryProvider.waitUntil(
           RetryFor.WaitingOnInitDependencyLong,
@@ -540,18 +534,25 @@ class ScanApp(
       _ = {
         automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
         automation.registerRewardComputationTrigger(rewardsReferenceStore)
-        val extraActivityIngestion = automation.registerExtraActivityIngestion(
-          extraActivityRecordStore,
-          activityRecordMetaStore,
-          rewardsReferenceStore,
-          initialRound.toLong,
-        )
-        automation.registerPruneRewardAccountingTrigger(
-          rewardsReferenceStore,
-          scanVerdictStore,
-          extraActivityIngestion,
-        )
       }
+      extraActivityIngestion = automation.registerExtraActivityIngestion(
+        extraActivityRecordStore,
+        activityRecordMetaStore,
+        rewardsReferenceStore,
+        initialRound.toLong,
+      )
+      scanEventStore = new ScanEventStore(
+        scanVerdictStore,
+        updateHistory,
+        extraActivityRecordStore,
+        extraActivityIngestion,
+        loggerFactory,
+      )(ec)
+      _ = automation.registerPruneRewardAccountingTrigger(
+        rewardsReferenceStore,
+        scanVerdictStore,
+        extraActivityIngestion,
+      )
       verdictAutomation = new ScanVerdictAutomationService(
         config,
         syncNodes,
