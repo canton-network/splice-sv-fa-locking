@@ -7,6 +7,13 @@
     - The validator app no longer stores any update history.
       A database migration now truncates the unused `update_history_*` tables (and the incremental ACS snapshot tables that reference them) in the validator app's database.
 
+  - Scan App
+
+    - `/v0/events` responses now include two new per-event fields:
+
+      - `extra_app_activity_records`: extra app-side activity records (CIP-0104), one per provider. Omitted from JSON when there is no extra app activity.
+      - `extra_asset_activity_records`: extra asset-side activity records (CIP-0104), one per provider. Omitted from JSON when there is no extra asset activity.
+
   - SV App
 
     - SV participants are always connected only to their own sequencer now after onboarding,

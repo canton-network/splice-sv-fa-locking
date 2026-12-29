@@ -3,6 +3,7 @@
 
 package org.lfdecentralizedtrust.splice.scan.store.db
 
+import com.digitalasset.nonempty.NonEmpty
 import org.lfdecentralizedtrust.splice.util.FutureUnlessShutdownUtil.futureUnlessShutdownToFuture
 import org.lfdecentralizedtrust.splice.scan.store.db.DbActivityRecordMetaStore.MetaCheckResult
 import com.digitalasset.canton.data.CantonTimestamp
@@ -73,6 +74,7 @@ class DbExtraActivityRecordStore private (
     with HasCloseContext {
 
   val profile: slick.jdbc.JdbcProfile = PostgresProfile
+  private implicit val dbProfile: DbStorage.Profile = storage.profile
 
   override protected def timeouts = new ProcessingTimeout
 
@@ -179,6 +181,33 @@ class DbExtraActivityRecordStore private (
           "extraActivity.insertExtraActivityRecords.batch",
         )
       )
+
+  /** One row per `record_time` (schema PK is `(store_id, record_time)`).
+    *
+    * TODO(#249): gate on `extra_app_activity_record_meta.started_ingesting_at`
+    * once the extras-ingestion service writes it, mirroring
+    * `DbAppActivityRecordStore.getRecordsByVerdictRowIds`.
+    */
+  def getRecordsByRecordTimes(
+      recordTimes: Seq[Long]
+  )(implicit tc: TraceContext): Future[Map[Long, ExtraActivityRecordT]] =
+    NonEmpty.from(recordTimes) match {
+      case None => Future.successful(Map.empty)
+      case Some(nel) =>
+        futureUnlessShutdownToFuture(
+          storage.query(
+            (sql"""
+              select round_number, record_time,
+                     app_provider_parties, app_activity_weights,
+                     asset_activity_provider_parties, asset_activity_weights
+              from #${Tables.extraActivityRecords}
+              where store_id = $storeId and """ ++ DbStorage
+              .toInClause("record_time", nel))
+              .as[ExtraActivityRecordT],
+            "extraActivity.getRecordsByRecordTimes",
+          )
+        ).map(_.map(r => r.recordTime -> r).toMap)
+    }
 
   /** Read every row for this store's `store_id`, ordered by
     * `(round_number, record_time)`.

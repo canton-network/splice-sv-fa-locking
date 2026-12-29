@@ -14,11 +14,14 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
   UpdateHistoryTestBase,
 }
+import org.lfdecentralizedtrust.splice.scan.automation.ScanExtraActivityIngestionService
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbActivityRecordMetaStore,
   DbAppActivityRecordStore,
+  DbExtraActivityRecordStore,
   DbScanVerdictStore,
 }
+import org.lfdecentralizedtrust.splice.scan.store.db.DbExtraActivityRecordStore.ExtraActivityRecordT
 import org.lfdecentralizedtrust.splice.scan.store.db.DbScanVerdictStore.{EnvelopeT, TrafficSummaryT}
 import org.lfdecentralizedtrust.splice.store.db.SplicePostgresTest
 import com.digitalasset.canton.resource.DbStorage
@@ -41,7 +44,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
         updateId = tx.getUpdateId
 
-        _ <- insertVerdict(ctx.verdictStore, updateId, recordTs)
+        _ <- insertVerdict(ctx, updateId, recordTs)
 
         eventOpt <- ctx.eventStore.getEventByUpdateId(updateId, domainMigrationId)
         histUpdateOpt <- ctx.updateHistory.getUpdate(updateId)
@@ -65,7 +68,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
         updateId = tx.getUpdateId
 
-        _ <- insertVerdict(ctx.verdictStore, updateId, recordTs, withTrafficSummary = true)
+        _ <- insertVerdict(ctx, updateId, recordTs, withTrafficSummary = true)
 
         eventOpt <- ctx.eventStore.getEventByUpdateId(updateId, domainMigrationId)
         histUpdateOpt <- ctx.updateHistory.getUpdate(updateId)
@@ -93,7 +96,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     "not insert the same update's verdict twice" in {
       for {
         ctx <- newEventStore()
-        _ <- insertVerdict(ctx.verdictStore, "update1", CantonTimestamp.MinValue.plusSeconds(1L))
+        _ <- insertVerdict(ctx, "update1", CantonTimestamp.MinValue.plusSeconds(1L))
         _ <- loggerFactory.assertLogs(
           ctx.verdictStore.insertVerdictAndTransactionViews(
             Seq(
@@ -122,7 +125,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         recordTs1 = CantonTimestamp.now()
         tx1 <- insertUpdate(ctx.updateHistory, recordTs1, "update1")
         updateId1 = tx1.getUpdateId
-        _ <- insertVerdict(ctx.verdictStore, updateId1, recordTs1)
+        _ <- insertVerdict(ctx, updateId1, recordTs1)
 
         // Second update (with no verdict).
         recordTs2 = recordTs1.plusSeconds(1)
@@ -195,12 +198,12 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         recordTs1 = CantonTimestamp.now()
         tx1 <- insertUpdate(ctx.updateHistory, recordTs1, "update1")
         updateId1 = tx1.getUpdateId
-        _ <- insertVerdict(ctx.verdictStore, updateId1, recordTs1)
+        _ <- insertVerdict(ctx, updateId1, recordTs1)
 
         // Second verdict (with no update).
         recordTs2 = recordTs1.plusSeconds(1)
         updateId2 = "verdict-later-update-id"
-        _ <- insertVerdict(ctx.verdictStore, updateId2, recordTs2)
+        _ <- insertVerdict(ctx, updateId2, recordTs2)
 
         // Fetch without cursor
         events1 <- fetchEvents(ctx.eventStore, None, domainMigrationId, pageLimit)
@@ -243,13 +246,13 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         recordTs3 = recordTs2.plusSeconds(1)
 
         // Insert two verdicts at earlier times (no matching update ids)
-        _ <- insertVerdict(ctx.verdictStore, "verdict-update-1", recordTs1)
-        _ <- insertVerdict(ctx.verdictStore, "verdict-update-2", recordTs2)
+        _ <- insertVerdict(ctx, "verdict-update-1", recordTs1)
+        _ <- insertVerdict(ctx, "verdict-update-2", recordTs2)
 
         // Ingest an update and verdict at the latest time
         tx <- insertUpdate(ctx.updateHistory, recordTs3, "update3")
         updateId = tx.getUpdateId
-        _ <- insertVerdict(ctx.verdictStore, updateId, recordTs3)
+        _ <- insertVerdict(ctx, updateId, recordTs3)
 
         // Fetch without cursor
         events1 <- fetchEvents(ctx.eventStore, None, domainMigrationId, pageLimit)
@@ -293,13 +296,13 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         recordTs1 = CantonTimestamp.now()
         tx1 <- insertUpdate(ctx0.updateHistory, recordTs1, "update-mig0")
         updateId1 = tx1.getUpdateId
-        _ <- insertVerdict(ctx0.verdictStore, updateId1, recordTs1, migrationId = mig0)
+        _ <- insertVerdict(ctx0, updateId1, recordTs1, migrationId = mig0)
 
         // Insert an update+verdict in migration 1
         recordTs2 = recordTs1.plusSeconds(1)
         tx2 <- insertUpdate(ctx1.updateHistory, recordTs2, "update-mig1")
         updateId2 = tx2.getUpdateId
-        _ <- insertVerdict(ctx1.verdictStore, updateId2, recordTs2, migrationId = mig1)
+        _ <- insertVerdict(ctx1, updateId2, recordTs2, migrationId = mig1)
 
         // Query combined events at current migration = mig1
         events <- fetchEvents(ctx1.eventStore, None, mig1, pageLimit)
@@ -353,7 +356,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         reassignment <- insertAssign(ctx.updateHistory, recordTs, "assign-cid")
 
         recordTs2 = recordTs.plusSeconds(1)
-        _ <- insertVerdict(ctx.verdictStore, "verdict-1", recordTs2)
+        _ <- insertVerdict(ctx, "verdict-1", recordTs2)
 
         events <- fetchEvents(ctx.eventStore, None, domainMigrationId, pageLimit)
         histUpdates <- ctx.updateHistory.getUpdatesWithoutImportUpdates(None, pageLimit)
@@ -379,7 +382,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         reassignment <- insertUnassign(ctx.updateHistory, recordTs, "unassign-cid")
 
         recordTs2 = recordTs.plusSeconds(1)
-        _ <- insertVerdict(ctx.verdictStore, "verdict-1", recordTs2)
+        _ <- insertVerdict(ctx, "verdict-1", recordTs2)
 
         events <- fetchEvents(ctx.eventStore, None, domainMigrationId, pageLimit)
         histUpdates <- ctx.updateHistory.getUpdatesWithoutImportUpdates(None, pageLimit)
@@ -412,7 +415,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         // mig0: one update with verdict, one loose update
         tx0_1 <- insertUpdate(ctx0.updateHistory, ts1, "update-mig0-v")
         updateId0_1 = tx0_1.getUpdateId
-        _ <- insertVerdict(ctx0.verdictStore, updateId0_1, ts1, migrationId = mig0)
+        _ <- insertVerdict(ctx0, updateId0_1, ts1, migrationId = mig0)
         tx0_2 <- insertUpdate(ctx0.updateHistory, ts2, "update-mig0-loose")
         updateId0_2 = tx0_2.getUpdateId
 
@@ -421,7 +424,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         updateId1_1 = tx1_1.getUpdateId
         tx1_2 <- insertUpdate(ctx1.updateHistory, ts4, "update-mig1-v")
         updateId1_2 = tx1_2.getUpdateId
-        _ <- insertVerdict(ctx1.verdictStore, updateId1_2, ts4, migrationId = mig1)
+        _ <- insertVerdict(ctx1, updateId1_2, ts4, migrationId = mig1)
         tx1_3 <- insertUpdate(ctx1.updateHistory, ts5, "update-mig1-loose2")
         updateId1_3 = tx1_3.getUpdateId
 
@@ -461,7 +464,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         _ <- insertAssign(ctx.updateHistory, recordTs1, "assign-cap-1")
 
         recordTs2 = recordTs1.plusSeconds(1)
-        _ <- insertVerdict(ctx.verdictStore, "verdict-1", recordTs2)
+        _ <- insertVerdict(ctx, "verdict-1", recordTs2)
 
         // Second assignment, after last verdict
         recordTs3 = recordTs2.plusSeconds(1)
@@ -502,7 +505,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         // First verdict
         recordTs1 = CantonTimestamp.now()
         updateId1 = "verdict-before-assignment-id"
-        _ <- insertVerdict(ctx.verdictStore, updateId1, recordTs1)
+        _ <- insertVerdict(ctx, updateId1, recordTs1)
 
         recordTs2 = recordTs1.plusSeconds(1)
         assignment1 <- insertAssign(ctx.updateHistory, recordTs2, "assign-cap-3")
@@ -510,7 +513,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         // Second verdict
         recordTs3 = recordTs2.plusSeconds(1)
         updateId2 = "verdict-later-assignment-id"
-        _ <- insertVerdict(ctx.verdictStore, updateId2, recordTs3)
+        _ <- insertVerdict(ctx, updateId2, recordTs3)
 
         // Fetch without cursor
         events1 <- fetchEvents(ctx.eventStore, None, domainMigrationId, pageLimit)
@@ -550,7 +553,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         _ <- insertUnassign(ctx.updateHistory, recordTs1, "unassign-cap-1")
 
         recordTs2 = recordTs1.plusSeconds(1)
-        _ <- insertVerdict(ctx.verdictStore, "verdict-1", recordTs2)
+        _ <- insertVerdict(ctx, "verdict-1", recordTs2)
 
         // Second unassignment, after last verdict
         recordTs3 = recordTs2.plusSeconds(1)
@@ -592,7 +595,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         // First verdict
         recordTs1 = CantonTimestamp.now()
         updateId1 = "verdict-before-unassignment-id"
-        _ <- insertVerdict(ctx.verdictStore, updateId1, recordTs1)
+        _ <- insertVerdict(ctx, updateId1, recordTs1)
 
         recordTs2 = recordTs1.plusSeconds(1)
         unassignment1 <- insertUnassign(ctx.updateHistory, recordTs2, "unassign-cap-3")
@@ -600,7 +603,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         // Second verdict
         recordTs3 = recordTs2.plusSeconds(1)
         updateId2 = "verdict-later-unassignment-id"
-        _ <- insertVerdict(ctx.verdictStore, updateId2, recordTs3)
+        _ <- insertVerdict(ctx, updateId2, recordTs3)
 
         // Fetch without cursor
         events1 <- fetchEvents(ctx.eventStore, None, domainMigrationId, pageLimit)
@@ -648,14 +651,14 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
 
         // mig1: has 1 verdict (T2), then one update (T3)
         recordTs2 = recordTs1.plusSeconds(1)
-        _ <- insertVerdict(ctx1.verdictStore, "verdict-mig1", recordTs2, migrationId = mig1)
+        _ <- insertVerdict(ctx1, "verdict-mig1", recordTs2, migrationId = mig1)
         recordTs3 = recordTs2.plusSeconds(1)
         tx1 <- insertUpdate(ctx1.updateHistory, recordTs3, "update-mig1")
         updateId1 = tx1.getUpdateId
 
         // mig2 (current): has 1 verdict (T4), then one update (T5)
         recordTs4 = recordTs3.plusSeconds(1)
-        _ <- insertVerdict(ctx2.verdictStore, "verdict-mig2", recordTs4, migrationId = mig2)
+        _ <- insertVerdict(ctx2, "verdict-mig2", recordTs4, migrationId = mig2)
         recordTs5 = recordTs4.plusSeconds(1)
         tx2 <- insertUpdate(ctx2.updateHistory, recordTs5, "update-mig2")
         updateId2 = tx2.getUpdateId
@@ -682,21 +685,21 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
 
         // mig0: has only one verdict (T1)
         recordTs1 = CantonTimestamp.now()
-        _ <- insertVerdict(ctx0.verdictStore, "verdict-mig0", recordTs1, migrationId = mig0)
+        _ <- insertVerdict(ctx0, "verdict-mig0", recordTs1, migrationId = mig0)
 
         // mig1: has 1 update (T2), then one verdict (T3)
         recordTs2 = recordTs1.plusSeconds(1)
         tx1 <- insertUpdate(ctx1.updateHistory, recordTs2, "update-mig1")
         updateId1 = tx1.getUpdateId
         recordTs3 = recordTs2.plusSeconds(1)
-        _ <- insertVerdict(ctx1.verdictStore, "verdict-mig1", recordTs3, migrationId = mig1)
+        _ <- insertVerdict(ctx1, "verdict-mig1", recordTs3, migrationId = mig1)
 
         // mig2 (current): has 1 update (T4), then one verdict (T5)
         recordTs4 = recordTs3.plusSeconds(1)
         tx2 <- insertUpdate(ctx2.updateHistory, recordTs4, "update-mig2")
         updateId2 = tx2.getUpdateId
         recordTs5 = recordTs4.plusSeconds(1)
-        _ <- insertVerdict(ctx2.verdictStore, "verdict-mig2", recordTs5, migrationId = mig2)
+        _ <- insertVerdict(ctx2, "verdict-mig2", recordTs5, migrationId = mig2)
 
         // Query combined events at current migration = mig2
         events <- fetchEvents(ctx2.eventStore, None, mig2, pageLimit)
@@ -726,13 +729,13 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
 
         // mig1: has 1 verdict (T2), then one assignment (T3)
         recordTs2 = recordTs1.plusSeconds(1)
-        _ <- insertVerdict(ctx1.verdictStore, "verdict-mig1", recordTs2, migrationId = mig1)
+        _ <- insertVerdict(ctx1, "verdict-mig1", recordTs2, migrationId = mig1)
         recordTs3 = recordTs2.plusSeconds(1)
         assignment1 <- insertAssign(ctx1.updateHistory, recordTs3, "assign-mig1")
 
         // mig2 (current): has 1 verdict (T4), then one assignment (T5)
         recordTs4 = recordTs3.plusSeconds(1)
-        _ <- insertVerdict(ctx2.verdictStore, "verdict-mig2", recordTs4, migrationId = mig2)
+        _ <- insertVerdict(ctx2, "verdict-mig2", recordTs4, migrationId = mig2)
         recordTs5 = recordTs4.plusSeconds(1)
         assignment2 <- insertAssign(ctx2.updateHistory, recordTs5, "assign-mig2")
 
@@ -762,13 +765,13 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
 
         // mig1: has 1 verdict (T2), then one unassignment (T3)
         recordTs2 = recordTs1.plusSeconds(1)
-        _ <- insertVerdict(ctx1.verdictStore, "verdict-mig1", recordTs2, migrationId = mig1)
+        _ <- insertVerdict(ctx1, "verdict-mig1", recordTs2, migrationId = mig1)
         recordTs3 = recordTs2.plusSeconds(1)
         unassignment1 <- insertUnassign(ctx1.updateHistory, recordTs3, "unassign-mig1")
 
         // mig2 (current): has 1 verdict (T4), then one unassignment (T5)
         recordTs4 = recordTs3.plusSeconds(1)
-        _ <- insertVerdict(ctx2.verdictStore, "verdict-mig2", recordTs4, migrationId = mig2)
+        _ <- insertVerdict(ctx2, "verdict-mig2", recordTs4, migrationId = mig2)
         recordTs5 = recordTs4.plusSeconds(1)
         unassignment2 <- insertUnassign(ctx2.updateHistory, recordTs5, "unassign-mig2")
 
@@ -790,30 +793,46 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
       val recordTs3 = recordTs2.plusSeconds(1)
       val recordTs4 = recordTs3.plusSeconds(1)
 
-      // getCurrentMigrationCap picks min when both defined
+      // getCurrentMigrationCap picks the min across the three signals
       ScanEventStore.getCurrentMigrationCap(
+        Some(recordTs1),
+        Some(recordTs2),
+        Some(recordTs3),
+      ) shouldBe recordTs1
+      ScanEventStore.getCurrentMigrationCap(
+        Some(recordTs3),
         Some(recordTs1),
         Some(recordTs2),
       ) shouldBe recordTs1
       ScanEventStore.getCurrentMigrationCap(
+        Some(recordTs3),
         Some(recordTs2),
         Some(recordTs1),
       ) shouldBe recordTs1
       ScanEventStore.getCurrentMigrationCap(
+        Some(recordTs2),
         Some(recordTs2),
         Some(recordTs2),
       ) shouldBe recordTs2
 
-      // missing max recordTime gives MinValue
+      // any missing signal gives MinValue
       ScanEventStore.getCurrentMigrationCap(
         None,
+        Some(recordTs1),
         Some(recordTs1),
       ) shouldBe CantonTimestamp.MinValue
       ScanEventStore.getCurrentMigrationCap(
         Some(recordTs1),
         None,
+        Some(recordTs1),
       ) shouldBe CantonTimestamp.MinValue
       ScanEventStore.getCurrentMigrationCap(
+        Some(recordTs1),
+        Some(recordTs1),
+        None,
+      ) shouldBe CantonTimestamp.MinValue
+      ScanEventStore.getCurrentMigrationCap(
+        None,
         None,
         None,
       ) shouldBe CantonTimestamp.MinValue
@@ -908,12 +927,12 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         // update + verdict at ts1
         ts1 = CantonTimestamp.now()
         tx1 <- insertUpdate(ctx.updateHistory, ts1, "update1")
-        _ <- insertVerdict(ctx.verdictStore, tx1.getUpdateId, ts1)
+        _ <- insertVerdict(ctx, tx1.getUpdateId, ts1)
 
         // update + verdict at ts2
         ts2 = ts1.plusSeconds(1)
         tx2 <- insertUpdate(ctx.updateHistory, ts2, "update2")
-        _ <- insertVerdict(ctx.verdictStore, tx2.getUpdateId, ts2)
+        _ <- insertVerdict(ctx, tx2.getUpdateId, ts2)
 
         // loose update at ts3 must be filtered out of getEvents
         ts3 = ts2.plusSeconds(1)
@@ -1134,6 +1153,176 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     }
   }
 
+  "ScanEventStore.getEventsWithExtras" should {
+
+    "return None for the extras of events with no matching row" in {
+      for {
+        ctx <- newEventStore()
+        recordTs = CantonTimestamp.now()
+        tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
+        _ <- insertVerdict(ctx, tx.getUpdateId, recordTs)
+        events <- ctx.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
+      } yield {
+        events.map { case (_, _, extraO) => extraO } shouldBe Seq(None)
+      }
+    }
+
+    "pair each event with its extras row, keyed by record_time" in {
+      for {
+        ctx <- newEventStore()
+        t1 = CantonTimestamp.now()
+        t2 = t1.plusSeconds(1)
+        t3 = t1.plusSeconds(2)
+        tx1 <- insertUpdate(ctx.updateHistory, t1, "update1")
+        _ <- insertVerdict(ctx, tx1.getUpdateId, t1)
+        tx2 <- insertUpdate(ctx.updateHistory, t2, "update2")
+        _ <- insertVerdict(ctx, tx2.getUpdateId, t2)
+        tx3 <- insertUpdate(ctx.updateHistory, t3, "update3")
+        _ <- insertVerdict(ctx, tx3.getUpdateId, t3)
+        _ <- ctx.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
+          Seq(
+            mkExtraRecord(10L, t1, "alice::p", 100L),
+            mkExtraRecord(12L, t3, "carol::p", 300L),
+          )
+        )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(t3)
+        events <- ctx.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
+      } yield {
+        val byUpdateId: Map[String, Option[ExtraActivityRecordT]] = events.map {
+          case (_, Some(u), extraO) => u.update.update.updateId -> extraO
+          case (_, None, _) => fail("expected update in event")
+        }.toMap
+        byUpdateId.keySet shouldBe Set(tx1.getUpdateId, tx2.getUpdateId, tx3.getUpdateId)
+        byUpdateId(tx1.getUpdateId).map(_.appProviderParties) shouldBe Some(Seq("alice::p"))
+        byUpdateId(tx2.getUpdateId) shouldBe None
+        byUpdateId(tx3.getUpdateId).map(_.appActivityWeights) shouldBe Some(Seq(300L))
+      }
+    }
+
+    "isolate extras rows across event stores" in {
+      for {
+        ctx1 <- newEventStore()
+        ctx2 <- newEventStore()
+        t = CantonTimestamp.now()
+        tx1 <- insertUpdate(ctx1.updateHistory, t, "update-ctx1")
+        _ <- insertVerdict(ctx1, tx1.getUpdateId, t)
+        tx2 <- insertUpdate(ctx2.updateHistory, t, "update-ctx2")
+        _ <- insertVerdict(ctx2, tx2.getUpdateId, t)
+        _ <- ctx1.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
+          Seq(mkExtraRecord(10L, t, "alice::p", 100L))
+        )
+        _ = ctx1.extraActivityIngestion.advanceLastIngestedRecordTime(t)
+        _ <- ctx2.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
+          Seq(mkExtraRecord(10L, t, "bob::p", 999L))
+        )
+        _ = ctx2.extraActivityIngestion.advanceLastIngestedRecordTime(t)
+        fromCtx1 <- ctx1.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
+        fromCtx2 <- ctx2.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
+      } yield {
+        fromCtx1.flatMap { case (_, _, e) =>
+          e.map(_.appProviderParties)
+        } shouldBe Seq(Seq("alice::p"))
+        fromCtx2.flatMap { case (_, _, e) =>
+          e.map(_.appProviderParties)
+        } shouldBe Seq(Seq("bob::p"))
+      }
+    }
+  }
+
+  "ScanEventStore.getEventByUpdateIdWithExtras" should {
+
+    "return the matching extras row, or None when absent" in {
+      for {
+        ctx <- newEventStore()
+        t1 = CantonTimestamp.now()
+        t2 = t1.plusSeconds(1)
+        tx1 <- insertUpdate(ctx.updateHistory, t1, "update1")
+        _ <- insertVerdict(ctx, tx1.getUpdateId, t1)
+        tx2 <- insertUpdate(ctx.updateHistory, t2, "update2")
+        _ <- insertVerdict(ctx, tx2.getUpdateId, t2)
+        _ <- ctx.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
+          Seq(mkExtraRecord(10L, t1, "alice::p", 100L))
+        )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(t1)
+        e1 <- ctx.eventStore.getEventByUpdateIdWithExtras(tx1.getUpdateId, domainMigrationId)
+        e2 <- ctx.eventStore.getEventByUpdateIdWithExtras(tx2.getUpdateId, domainMigrationId)
+      } yield {
+        e1.value._3.map(_.appProviderParties) shouldBe Some(Seq("alice::p"))
+        e2.value._3 shouldBe None
+      }
+    }
+  }
+
+  "ScanEventStore cap gating" should {
+
+    // These cold-start tests rely on the in-memory refs being unset; the
+    // verdict/update signals then fall back to the per-migration DB max,
+    // which (since we just inserted at recordTs) is `Some(recordTs)`.
+    // Only the extras signal stays `None`, pinning the cap at `MinValue`.
+
+    "hold back batch getEventsWithExtras until the extras signal catches up" in {
+      for {
+        ctx <- newEventStore()
+        recordTs = CantonTimestamp.now()
+        tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
+        // Bypass insertVerdict so the extras ingestion ref stays at None.
+        _ <- ctx.verdictStore.insertVerdictAndTransactionViews(
+          Seq(mkVerdict(ctx.verdictStore, tx.getUpdateId, recordTs) -> ((_: Long) => Seq.empty))
+        )
+        beforeAdvance <- ctx.eventStore.getEventsWithExtras(
+          None,
+          domainMigrationId,
+          pageLimit,
+        )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(recordTs)
+        afterAdvance <- ctx.eventStore.getEventsWithExtras(
+          None,
+          domainMigrationId,
+          pageLimit,
+        )
+      } yield {
+        beforeAdvance shouldBe empty
+        afterAdvance.size shouldBe 1
+      }
+    }
+
+    "hold back single-event getEventByUpdateIdWithExtras until the extras signal catches up" in {
+      for {
+        ctx <- newEventStore()
+        recordTs = CantonTimestamp.now()
+        tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
+        _ <- ctx.verdictStore.insertVerdictAndTransactionViews(
+          Seq(mkVerdict(ctx.verdictStore, tx.getUpdateId, recordTs) -> ((_: Long) => Seq.empty))
+        )
+        beforeAdvance <- ctx.eventStore.getEventByUpdateIdWithExtras(
+          tx.getUpdateId,
+          domainMigrationId,
+        )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(recordTs)
+        afterAdvance <- ctx.eventStore.getEventByUpdateIdWithExtras(
+          tx.getUpdateId,
+          domainMigrationId,
+        )
+      } yield {
+        beforeAdvance shouldBe None
+        afterAdvance should not be empty
+      }
+    }
+  }
+
+  private def mkExtraRecord(
+      roundNumber: Long,
+      recordTime: CantonTimestamp,
+      appProvider: String,
+      appWeight: Long,
+  ): ExtraActivityRecordT =
+    ExtraActivityRecordT(
+      roundNumber = roundNumber,
+      recordTime = recordTime.toMicros,
+      appProviderParties = Seq(appProvider),
+      appActivityWeights = Seq(appWeight),
+    )
+
   /** @return the row ID of the inserted verdict */
   private def insertVerdictWithViews(
       verdictStore: DbScanVerdictStore,
@@ -1289,8 +1478,12 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     )
   }
 
+  /** Inserts a verdict and advances the extras ingestion ref — a test
+    * coupling, not a production invariant. See the `"cap gating"` tests
+    * for how to drive the two pipelines independently.
+    */
   private def insertVerdict(
-      verdictStore: DbScanVerdictStore,
+      ctx: EventStoreCtx,
       updateId: String,
       recordTs: CantonTimestamp,
       participantId: ParticipantId = mkParticipantId(
@@ -1301,6 +1494,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
       migrationId: Long = domainMigrationId,
       withTrafficSummary: Boolean = false,
   ): Future[Unit] = {
+    val verdictStore = ctx.verdictStore
     val verdict =
       mkVerdict(
         verdictStore,
@@ -1323,6 +1517,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         )
       )
     }
+    ctx.extraActivityIngestion.advanceLastIngestedRecordTime(recordTs)
     verdictStore.insertVerdictAndTransactionViews(Seq(verdict -> mkViews))
   }
 
@@ -1387,6 +1582,8 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
   private case class EventStoreCtx(
       verdictStore: DbScanVerdictStore,
       updateHistory: UpdateHistory,
+      extraActivityRecordStore: DbExtraActivityRecordStore,
+      extraActivityIngestion: ScanExtraActivityIngestionService,
       eventStore: ScanEventStore,
   )
 
@@ -1399,8 +1596,35 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     for {
       uh <- newUpdateHistory(migrationId, timeStart, partitionRunwayDays)
       vs = newVerdictStore(uh)
-      es = new ScanEventStore(vs, uh, loggerFactory)
-    } yield EventStoreCtx(vs, uh, es)
+      extra <- ScanExtraActivityRecordStore(
+        dsoParty,
+        mkParticipantId(nextRid("extra-event-store")),
+        storage.underlying,
+        isFirstSv = false,
+        initialRound = 0L,
+        loggerFactory,
+      )
+      metaStore = new DbActivityRecordMetaStore(
+        storage.underlying,
+        mock[UpdateHistory],
+        extra,
+        DbActivityRecordMetaStore.IngestionVersions(1, 0),
+        isFirstSv = false,
+        loggerFactory,
+      )
+      ingestion = new ScanExtraActivityIngestionService(
+        extraActivityRecordStore = extra,
+        activityRecordMetaStore = metaStore,
+        domainMigrationId = migrationId,
+        initialRound = 0L,
+        dsoParty = dsoParty,
+        synchronizerId = dummyDomain,
+        rewardsReferenceStore = mock[ScanRewardsReferenceStore],
+        storage = storage.underlying,
+        loggerFactory = loggerFactory,
+      )
+      es = new ScanEventStore(vs, uh, extra, () => ingestion.lastIngestedRecordTime, loggerFactory)
+    } yield EventStoreCtx(vs, uh, extra, ingestion, es)
 
   override protected def cleanDb(
       storage: DbStorage

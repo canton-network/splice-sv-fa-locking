@@ -132,6 +132,7 @@ import org.lfdecentralizedtrust.splice.store.S3BucketConnection.ObjectKeyAndChec
 import org.lfdecentralizedtrust.splice.store.TreeUpdateWithMigrationId
 import org.lfdecentralizedtrust.splice.store.UpdateHistory.BackfillingState
 import org.lfdecentralizedtrust.splice.scan.store.db.DbAppActivityRecordStore.AppAndAssetActivityRecordT
+import org.lfdecentralizedtrust.splice.scan.store.db.DbExtraActivityRecordStore.ExtraActivityRecordT
 
 import scala.collection.immutable.SortedMap
 import org.lfdecentralizedtrust.splice.scan.store.db.{DbScanAppRewardsStore, DbVotesStore}
@@ -834,6 +835,7 @@ class HttpScanHandler(
       verdictWithViewsO: Option[eventStore.Verdict],
       updateO: Option[TreeUpdateWithMigrationId],
       appAndAssetActivityRecordO: Option[AppAndAssetActivityRecordT],
+      extraActivityRecordO: Option[ExtraActivityRecordT],
       encoding: definitions.DamlValueEncoding,
   )(implicit tc: TraceContext): definitions.EventHistoryItem = {
     val encodedUpdateV2 = updateO.map(
@@ -860,6 +862,10 @@ class HttpScanHandler(
       appActivityRecords = appActivityRecordEncoded,
       assetActivityRecords =
         ScanHttpEncodings.encodeAssetActivityRecord(appAndAssetActivityRecordO),
+      extraAppActivityRecords =
+        ScanHttpEncodings.encodeExtraAppActivityRecord(extraActivityRecordO),
+      extraAssetActivityRecords =
+        ScanHttpEncodings.encodeExtraAssetActivityRecord(extraActivityRecordO),
       submittingAppProvider =
         ScanHttpEncodings.encodeSubmittingAppProvider(appAndAssetActivityRecordO),
     )
@@ -872,7 +878,7 @@ class HttpScanHandler(
   ): Future[Either[definitions.ErrorResponse, definitions.EventHistoryItem]] = {
     implicit val tc = extracted
     for {
-      eventO <- eventStore.getEventByUpdateId(
+      eventO <- eventStore.getEventByUpdateIdWithExtras(
         updateId,
         updateHistory.domainMigrationId,
       )
@@ -881,22 +887,24 @@ class HttpScanHandler(
           Future.successful(
             Left(definitions.ErrorResponse(s"Event with id $updateId not found"))
           )
-        case Some((verdictWithViewsO, updateO)) =>
+        case Some((verdictWithViewsO, updateO, extraActivityRecordO)) =>
           val verdictRowIdO = verdictWithViewsO.map { case (v, _) => v.rowId }
-          for {
-            appAndAssetActivityRecordO <- verdictRowIdO match {
-              case Some(rowId) =>
-                eventStore.getAppAndAssetActivityRecords(Seq(rowId)).map(_.get(rowId))
-              case None => Future.successful(None)
-            }
-          } yield Right(
-            buildEventHistoryItem(
-              verdictWithViewsO,
-              updateO,
-              appAndAssetActivityRecordO,
-              encoding,
+          val appAndAssetF = verdictRowIdO match {
+            case Some(rowId) =>
+              eventStore.getAppAndAssetActivityRecords(Seq(rowId)).map(_.get(rowId))
+            case None => Future.successful(None)
+          }
+          appAndAssetF.map { appAndAssetActivityRecordO =>
+            Right(
+              buildEventHistoryItem(
+                verdictWithViewsO,
+                updateO,
+                appAndAssetActivityRecordO,
+                extraActivityRecordO,
+                encoding,
+              )
             )
-          )
+          }
       }
     } yield result
   }
@@ -933,16 +941,17 @@ class HttpScanHandler(
 
     confirmBackfillingIsCompleteThen(updateHistory) {
       for {
-        events <- eventStore.getEvents(
+        events <- eventStore.getEventsWithExtras(
           afterO = afterO,
           currentMigrationId = updateHistory.domainMigrationId,
           limit = PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize),
         )
-        verdictRowIds = events.flatMap { case (verdictWithViewsO, _) =>
+        verdictRowIds = events.flatMap { case (verdictWithViewsO, _, _) =>
           verdictWithViewsO.map { case (v, _) => v.rowId }
         }
-        appAndAssetActivityRecordMap <- eventStore.getAppAndAssetActivityRecords(verdictRowIds)
-      } yield events.map { case (verdictWithViewsO, updateO) =>
+        appAndAssetActivityRecordMap <-
+          eventStore.getAppAndAssetActivityRecords(verdictRowIds)
+      } yield events.map { case (verdictWithViewsO, updateO, extraActivityRecordForEvent) =>
         val appAndAssetActivityRecordForEvent = verdictWithViewsO.flatMap { case (v, _) =>
           appAndAssetActivityRecordMap.get(v.rowId)
         }
@@ -950,6 +959,7 @@ class HttpScanHandler(
           verdictWithViewsO,
           updateO,
           appAndAssetActivityRecordForEvent,
+          extraActivityRecordForEvent,
           encoding,
         )
       }.toVector
