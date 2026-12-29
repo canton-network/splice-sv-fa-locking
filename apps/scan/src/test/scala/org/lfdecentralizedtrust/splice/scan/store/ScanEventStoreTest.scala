@@ -1136,66 +1136,98 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
     }
   }
 
-  "ScanEventStore.getExtraActivityRecords" should {
+  "ScanEventStore.getEventsWithExtras" should {
 
-    "return an empty map for no record_times" in {
+    "return None for the extras of events with no matching row" in {
       for {
         ctx <- newEventStore()
-        result <- ctx.eventStore.getExtraActivityRecords(Seq.empty)
-      } yield result shouldBe Map.empty
+        recordTs = CantonTimestamp.now()
+        tx <- insertUpdate(ctx.updateHistory, recordTs, "update1")
+        _ <- insertVerdict(ctx.verdictStore, tx.getUpdateId, recordTs)
+        events <- ctx.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
+      } yield {
+        events.map { case (_, _, extraO) => extraO } shouldBe Seq(None)
+      }
     }
 
-    "return rows keyed by record_time" in {
+    "pair each event with its extras row, keyed by record_time" in {
       for {
         ctx <- newEventStore()
         t1 = CantonTimestamp.now()
         t2 = t1.plusSeconds(1)
         t3 = t1.plusSeconds(2)
+        tx1 <- insertUpdate(ctx.updateHistory, t1, "update1")
+        _ <- insertVerdict(ctx.verdictStore, tx1.getUpdateId, t1)
+        tx2 <- insertUpdate(ctx.updateHistory, t2, "update2")
+        _ <- insertVerdict(ctx.verdictStore, tx2.getUpdateId, t2)
+        tx3 <- insertUpdate(ctx.updateHistory, t3, "update3")
+        _ <- insertVerdict(ctx.verdictStore, tx3.getUpdateId, t3)
         _ <- ctx.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
           Seq(
             mkExtraRecord(10L, t1, "alice::p", 100L),
-            mkExtraRecord(11L, t2, "bob::p", 200L),
             mkExtraRecord(12L, t3, "carol::p", 300L),
           )
         )
-        result <- ctx.eventStore.getExtraActivityRecords(Seq(t1, t3))
+        events <- ctx.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
       } yield {
-        result.keySet shouldBe Set(t1, t3)
-        result(t1).appProviderParties shouldBe Seq("alice::p")
-        result(t3).appActivityWeights shouldBe Seq(300L)
+        val byUpdateId: Map[String, Option[ExtraActivityRecordT]] = events.map {
+          case (_, Some(u), extraO) => u.update.update.updateId -> extraO
+          case (_, None, _) => fail("expected update in event")
+        }.toMap
+        byUpdateId.keySet shouldBe Set(tx1.getUpdateId, tx2.getUpdateId, tx3.getUpdateId)
+        byUpdateId(tx1.getUpdateId).map(_.appProviderParties) shouldBe Some(Seq("alice::p"))
+        byUpdateId(tx2.getUpdateId) shouldBe None
+        byUpdateId(tx3.getUpdateId).map(_.appActivityWeights) shouldBe Some(Seq(300L))
       }
     }
 
-    "silently omit record_times with no matching row" in {
-      for {
-        ctx <- newEventStore()
-        t1 = CantonTimestamp.now()
-        missing = t1.plusSeconds(5)
-        _ <- ctx.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
-          Seq(mkExtraRecord(10L, t1, "alice::p", 100L))
-        )
-        result <- ctx.eventStore.getExtraActivityRecords(Seq(t1, missing))
-      } yield {
-        result.keySet shouldBe Set(t1)
-      }
-    }
-
-    "isolate rows by store_id across two event stores" in {
+    "isolate extras rows across event stores" in {
       for {
         ctx1 <- newEventStore()
         ctx2 <- newEventStore()
         t = CantonTimestamp.now()
+        tx1 <- insertUpdate(ctx1.updateHistory, t, "update-ctx1")
+        _ <- insertVerdict(ctx1.verdictStore, tx1.getUpdateId, t)
+        tx2 <- insertUpdate(ctx2.updateHistory, t, "update-ctx2")
+        _ <- insertVerdict(ctx2.verdictStore, tx2.getUpdateId, t)
         _ <- ctx1.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
           Seq(mkExtraRecord(10L, t, "alice::p", 100L))
         )
         _ <- ctx2.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
           Seq(mkExtraRecord(10L, t, "bob::p", 999L))
         )
-        fromCtx1 <- ctx1.eventStore.getExtraActivityRecords(Seq(t))
-        fromCtx2 <- ctx2.eventStore.getExtraActivityRecords(Seq(t))
+        fromCtx1 <- ctx1.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
+        fromCtx2 <- ctx2.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
       } yield {
-        fromCtx1(t).appProviderParties shouldBe Seq("alice::p")
-        fromCtx2(t).appProviderParties shouldBe Seq("bob::p")
+        fromCtx1.flatMap { case (_, _, e) =>
+          e.map(_.appProviderParties)
+        } shouldBe Seq(Seq("alice::p"))
+        fromCtx2.flatMap { case (_, _, e) =>
+          e.map(_.appProviderParties)
+        } shouldBe Seq(Seq("bob::p"))
+      }
+    }
+  }
+
+  "ScanEventStore.getEventByUpdateIdWithExtras" should {
+
+    "return the matching extras row, or None when absent" in {
+      for {
+        ctx <- newEventStore()
+        t1 = CantonTimestamp.now()
+        t2 = t1.plusSeconds(1)
+        tx1 <- insertUpdate(ctx.updateHistory, t1, "update1")
+        _ <- insertVerdict(ctx.verdictStore, tx1.getUpdateId, t1)
+        tx2 <- insertUpdate(ctx.updateHistory, t2, "update2")
+        _ <- insertVerdict(ctx.verdictStore, tx2.getUpdateId, t2)
+        _ <- ctx.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
+          Seq(mkExtraRecord(10L, t1, "alice::p", 100L))
+        )
+        e1 <- ctx.eventStore.getEventByUpdateIdWithExtras(tx1.getUpdateId, domainMigrationId)
+        e2 <- ctx.eventStore.getEventByUpdateIdWithExtras(tx2.getUpdateId, domainMigrationId)
+      } yield {
+        e1.value._3.map(_.appProviderParties) shouldBe Some(Seq("alice::p"))
+        e2.value._3 shouldBe None
       }
     }
   }

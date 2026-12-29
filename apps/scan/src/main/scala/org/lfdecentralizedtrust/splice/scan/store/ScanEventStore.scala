@@ -201,13 +201,9 @@ class ScanEventStore(
   ): Future[Map[Long, AppAndAssetActivityRecordT]] =
     verdictStore.appActivityRecordStore.getRecordsByVerdictRowIds(verdictRowIds)
 
-  /** `CantonTimestamp`-shaped facade over the micros-shaped
-    * [[DbExtraActivityRecordStore.getRecordsByRecordTimes]].
-    *
-    * Demote to `private` once `HttpScanHandler` switches to the
-    * [[getEventsWithExtras]] / [[getEventByUpdateIdWithExtras]] variants.
-    */
-  def getExtraActivityRecords(recordTimes: Seq[CantonTimestamp])(implicit
+  // `CantonTimestamp`-shaped facade over the micros-shaped
+  // DbExtraActivityRecordStore.getRecordsByRecordTimes.
+  private def getExtraActivityRecords(recordTimes: Seq[CantonTimestamp])(implicit
       tc: TraceContext
   ): Future[Map[CantonTimestamp, ExtraActivityRecordT]] =
     extraActivityRecordStore

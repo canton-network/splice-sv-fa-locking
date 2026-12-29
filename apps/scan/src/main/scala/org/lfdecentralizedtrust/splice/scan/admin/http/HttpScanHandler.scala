@@ -831,14 +831,6 @@ class HttpScanHandler(
     }
   }
 
-  private def eventRecordTime(
-      verdictWithViewsO: Option[eventStore.Verdict],
-      updateO: Option[TreeUpdateWithMigrationId],
-  ): Option[CantonTimestamp] =
-    verdictWithViewsO
-      .map { case (v, _) => v.recordTime }
-      .orElse(updateO.map(_.update.update.recordTime))
-
   private def buildEventHistoryItem(
       verdictWithViewsO: Option[eventStore.Verdict],
       updateO: Option[TreeUpdateWithMigrationId],
@@ -886,7 +878,7 @@ class HttpScanHandler(
   ): Future[Either[definitions.ErrorResponse, definitions.EventHistoryItem]] = {
     implicit val tc = extracted
     for {
-      eventO <- eventStore.getEventByUpdateId(
+      eventO <- eventStore.getEventByUpdateIdWithExtras(
         updateId,
         updateHistory.domainMigrationId,
       )
@@ -895,31 +887,24 @@ class HttpScanHandler(
           Future.successful(
             Left(definitions.ErrorResponse(s"Event with id $updateId not found"))
           )
-        case Some((verdictWithViewsO, updateO)) =>
+        case Some((verdictWithViewsO, updateO, extraActivityRecordO)) =>
           val verdictRowIdO = verdictWithViewsO.map { case (v, _) => v.rowId }
-          val recordTimeO = eventRecordTime(verdictWithViewsO, updateO)
           val appAndAssetF = verdictRowIdO match {
             case Some(rowId) =>
               eventStore.getAppAndAssetActivityRecords(Seq(rowId)).map(_.get(rowId))
             case None => Future.successful(None)
           }
-          val extraF = recordTimeO match {
-            case Some(rt) =>
-              eventStore.getExtraActivityRecords(Seq(rt)).map(_.get(rt))
-            case None => Future.successful(None)
-          }
-          for {
-            appAndAssetActivityRecordO <- appAndAssetF
-            extraActivityRecordO <- extraF
-          } yield Right(
-            buildEventHistoryItem(
-              verdictWithViewsO,
-              updateO,
-              appAndAssetActivityRecordO,
-              extraActivityRecordO,
-              encoding,
+          appAndAssetF.map { appAndAssetActivityRecordO =>
+            Right(
+              buildEventHistoryItem(
+                verdictWithViewsO,
+                updateO,
+                appAndAssetActivityRecordO,
+                extraActivityRecordO,
+                encoding,
+              )
             )
-          )
+          }
       }
     } yield result
   }
@@ -956,28 +941,20 @@ class HttpScanHandler(
 
     confirmBackfillingIsCompleteThen(updateHistory) {
       for {
-        events <- eventStore.getEvents(
+        events <- eventStore.getEventsWithExtras(
           afterO = afterO,
           currentMigrationId = updateHistory.domainMigrationId,
           limit = PageLimit.tryCreate(pageSize, updateHistoryMaxPageSize),
         )
-        verdictRowIds = events.flatMap { case (verdictWithViewsO, _) =>
+        verdictRowIds = events.flatMap { case (verdictWithViewsO, _, _) =>
           verdictWithViewsO.map { case (v, _) => v.rowId }
         }
-        recordTimes = events.flatMap { case (verdictWithViewsO, updateO) =>
-          eventRecordTime(verdictWithViewsO, updateO)
-        }
-        (appAndAssetActivityRecordMap, extraActivityRecordMap) <-
-          eventStore
-            .getAppAndAssetActivityRecords(verdictRowIds)
-            .zip(eventStore.getExtraActivityRecords(recordTimes))
-      } yield events.map { case (verdictWithViewsO, updateO) =>
+        appAndAssetActivityRecordMap <-
+          eventStore.getAppAndAssetActivityRecords(verdictRowIds)
+      } yield events.map { case (verdictWithViewsO, updateO, extraActivityRecordForEvent) =>
         val appAndAssetActivityRecordForEvent = verdictWithViewsO.flatMap { case (v, _) =>
           appAndAssetActivityRecordMap.get(v.rowId)
         }
-        val recordTimeForEvent = eventRecordTime(verdictWithViewsO, updateO)
-        val extraActivityRecordForEvent =
-          recordTimeForEvent.flatMap(extraActivityRecordMap.get)
         buildEventHistoryItem(
           verdictWithViewsO,
           updateO,
