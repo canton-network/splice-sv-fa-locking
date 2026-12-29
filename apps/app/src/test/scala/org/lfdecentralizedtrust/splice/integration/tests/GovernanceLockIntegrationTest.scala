@@ -31,8 +31,6 @@ import java.time.Duration
 import java.util.Optional
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
-import scala.util.Try
-import scala.util.control.NonFatal
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25
 class GovernanceLockIntegrationTest
@@ -54,6 +52,26 @@ class GovernanceLockIntegrationTest
           _.withPausedTrigger[CollectRewardsAndMergeAmuletsTrigger]
         )(config)
       )
+
+  // The issuing round that the SV reward coupon top-up case creates. Every
+  // party sees it, so it is archived after the case, even if the case fails.
+  private var issuingRoundToArchive: Option[splice.round.IssuingMiningRound.ContractId] = None
+
+  override def testFinished(
+      testName: String,
+      env: SpliceTestConsoleEnvironment,
+  ): Unit =
+    try {
+      val toArchive = issuingRoundToArchive
+      issuingRoundToArchive = None
+      toArchive.foreach { issuingRound =>
+        sv1Backend(env).participantClientWithAdminToken.ledger_api_extensions.commands
+          .submitJava(
+            Seq(dsoParty(env)),
+            issuingRound.exerciseArchive().commands.asScala.toSeq,
+          )
+      }
+    } finally super.testFinished(testName, env)
 
   private val lockKind = GovernanceLockUtil.LockKind.SuperValidator
   private val lockSubject = "sv1"
@@ -751,9 +769,7 @@ class GovernanceLockIntegrationTest
       val aliceParty =
         onboardWalletUser(aliceWalletClient, aliceValidatorBackend)
       // Round numbers far ahead of the network's rounds, which the round
-      // automation does not reach. The case archives the issuing round at its
-      // end, even if a step fails, so Scan offers no coupon of these rounds to
-      // later cases.
+      // automation does not reach.
       val issuingRoundNumber = 1000000L
       val notIssuingRoundNumber = 2000000L
       val issuancePerSvRewardCoupon = BigDecimal(100)
@@ -773,168 +789,116 @@ class GovernanceLockIntegrationTest
           Optional.empty(),
         ).create
       )
+      issuingRoundToArchive = Some(issuingRound)
       val couponOfNotIssuingRound =
         svRewardCoupon(aliceParty, notIssuingRoundNumber, weight = 10)
 
-      def archiveIssuingRoundAndCouponLeft(): Unit = {
-        actAndCheck(
-          "the DSO party archives the issuing round and the coupon left, so " +
-            "later test cases don't see them", {
-            sv1Backend.participantClientWithAdminToken.ledger_api_extensions.commands
-              .submitJava(
-                Seq(dsoParty),
-                (issuingRound.exerciseArchive().commands.asScala ++
-                  couponOfNotIssuingRound.exerciseArchive().commands.asScala).toSeq,
-              )
-          },
-        )(
-          "Scan no longer has the issuing round",
-          _ =>
-            sv1ScanBackend.appState.store.multiDomainAcsStore
-              .lookupContractById(splice.round.IssuingMiningRound.COMPANION)(
-                issuingRound
-              )
-              .futureValue shouldBe empty,
+      val alice = RichPartyId.local(aliceParty)
+      val topUpLockSubject = "sv-coupon-top-up"
+      val topUpLockSpecification =
+        new gl.governancelockspecification.GLS_FullLock(
+          new gl.FullLockSpecification(
+            new gl.governancelockkind.GLK_SuperValidatorRightsOwner(
+              topUpLockSubject
+            ),
+            Optional.empty(),
+          )
         )
-        ()
-      }
+      val lockAmount = BigDecimal(20000)
+      val svRewardCouponPercentage = BigDecimal("0.25")
 
-      try
-        topUpSvLockWithSvRewardCoupons(
-          aliceParty,
-          issuingRound,
-          issuingRoundNumber,
-          couponOfNotIssuingRound,
-          notIssuingRoundNumber,
-          issuancePerSvRewardCoupon,
-        )
-      catch {
-        // A cleanup failure must not replace the step's failure
-        case NonFatal(e) =>
-          Try(archiveIssuingRoundAndCouponLeft()).failed
-            .foreach(e.addSuppressed)
-          throw e
-      }
-      archiveIssuingRoundAndCouponLeft()
-    }
-
-  /** Alice tops up a new SV lock with her SV reward coupons of
-    * `issuingRound`, which Scan selects, leaving `couponOfNotIssuingRound`.
-    */
-  private def topUpSvLockWithSvRewardCoupons(
-      aliceParty: PartyId,
-      issuingRound: splice.round.IssuingMiningRound.ContractId,
-      issuingRoundNumber: Long,
-      couponOfNotIssuingRound: splice.amulet.SvRewardCoupon.ContractId,
-      notIssuingRoundNumber: Long,
-      issuancePerSvRewardCoupon: BigDecimal,
-  )(implicit env: SpliceTestConsoleEnvironment): Unit = {
-    val alice = RichPartyId.local(aliceParty)
-    val topUpLockSubject = "sv-coupon-top-up"
-    val topUpLockSpecification =
-      new gl.governancelockspecification.GLS_FullLock(
-        new gl.FullLockSpecification(
-          new gl.governancelockkind.GLK_SuperValidatorRightsOwner(
-            topUpLockSubject
-          ),
-          Optional.empty(),
-        )
-      )
-    val lockAmount = BigDecimal(20000)
-    val svRewardCouponPercentage = BigDecimal("0.25")
-
-    def amuletsOfAlice() =
-      aliceParticipant.ledger_api_extensions.acs
-        .filterJava(splice.amulet.Amulet.COMPANION)(aliceParty)
-
-    aliceWalletClient.tap(walletAmuletToUsd(lockAmount))
-    tsv1Operations.createGovernanceLock(
-      aliceParticipant,
-      alice,
-      lockKind,
-      topUpLockSubject,
-      lockAmount,
-      LockControllers(),
-    )
-
-    // 1000 and 3000 CC, of which a quarter is locked
-    val coupon1 = svRewardCoupon(aliceParty, issuingRoundNumber, weight = 10)
-    val coupon2 = svRewardCoupon(aliceParty, issuingRoundNumber, weight = 30)
-    val mintedAmount = issuancePerSvRewardCoupon * 40
-
-    // The coupons are not disclosed, so alice's participant must have them
-    clue(
-      "Scan has ingested the coupons and the issuing round, and alice's " +
-        "participant has the coupons"
-    ) {
-      eventually() {
+      def amuletsOfAlice() =
         aliceParticipant.ledger_api_extensions.acs
-          .filterJava(splice.amulet.SvRewardCoupon.COMPANION)(aliceParty)
-          .map(_.id) should contain allOf (
-          coupon1,
-          coupon2,
-          couponOfNotIssuingRound
-        )
-        sv1ScanBackend.appState.store.multiDomainAcsStore
-          .lookupContractById(splice.round.IssuingMiningRound.COMPANION)(
-            issuingRound
-          )
-          .futureValue should not be empty
-        sv1ScanBackend.appState.store
-          .listSvRewardCouponsByBeneficiary(
-            aliceParty,
-            Seq(issuingRoundNumber, notIssuingRoundNumber),
-            PageLimit.tryCreate(10),
-          )
-          .futureValue
-          .map(_.contract.contractId) should contain theSameElementsAs Seq(
-          coupon1,
-          coupon2,
-          couponOfNotIssuingRound,
-        )
-      }
-    }
+          .filterJava(splice.amulet.Amulet.COMPANION)(aliceParty)
 
-    val amuletsBefore = amuletsOfAlice().map(_.id).toSet
-    actAndCheck(
-      "alice tops up the lock with 25% of her coupons, through Scan's " +
-        "choice context and a transfer of 0 CC", {
-        tsv1Operations.executeTransfer(
-          aliceParticipant,
-          NonEmptyList.one(alice),
-          GovernanceLockUtil.lockManagerParty,
-          BigDecimal(0),
-          description = Some(
-            makeInputLockMemo(CreateLock, lockKind, topUpLockSubject)(
-              LockControllers()
-            ) + s"&${GovernanceLockUtil.Memo.svRewardCouponPercentageKey}=" +
-              svRewardCouponPercentage
-          ),
-          // The coupons fund the lock, not the sender's holdings
-          wait = false,
-        )
-      },
-    )(
-      "the lock grew by 25% of the minted amount, the rest is liquid, and " +
-        "only the coupons of the issuing round are archived",
-      _ => {
-        val locks = governanceLocksFor(aliceParticipant, aliceParty)
-          .filter(_.data.specification == topUpLockSpecification)
-        BigDecimal(locks.loneElement.data.amount) shouldBe
-          lockAmount + mintedAmount * svRewardCouponPercentage
-        amuletsOfAlice()
-          .filterNot(amulet => amuletsBefore.contains(amulet.id))
-          .map(amulet => BigDecimal(amulet.data.amount.initialAmount))
-          .loneElement shouldBe
-          mintedAmount * (1 - svRewardCouponPercentage)
-        val activeCoupons = aliceParticipant.ledger_api_extensions.acs
-          .filterJava(splice.amulet.SvRewardCoupon.COMPANION)(aliceParty)
-          .map(_.id)
-        activeCoupons should contain(couponOfNotIssuingRound)
-        activeCoupons should contain noneOf (coupon1, coupon2)
-      },
-    )
-  }
+      aliceWalletClient.tap(walletAmuletToUsd(lockAmount))
+      tsv1Operations.createGovernanceLock(
+        aliceParticipant,
+        alice,
+        lockKind,
+        topUpLockSubject,
+        lockAmount,
+        LockControllers(),
+      )
+
+      // 1000 and 3000 CC, of which a quarter is locked
+      val coupon1 = svRewardCoupon(aliceParty, issuingRoundNumber, weight = 10)
+      val coupon2 = svRewardCoupon(aliceParty, issuingRoundNumber, weight = 30)
+      val mintedAmount = issuancePerSvRewardCoupon * 40
+
+      // The coupons are not disclosed, so alice's participant must have them
+      clue(
+        "Scan has ingested the coupons and the issuing round, and alice's " +
+          "participant has the coupons"
+      ) {
+        eventually() {
+          aliceParticipant.ledger_api_extensions.acs
+            .filterJava(splice.amulet.SvRewardCoupon.COMPANION)(aliceParty)
+            .map(_.id) should contain allOf (
+            coupon1,
+            coupon2,
+            couponOfNotIssuingRound
+          )
+          sv1ScanBackend.appState.store.multiDomainAcsStore
+            .lookupContractById(splice.round.IssuingMiningRound.COMPANION)(
+              issuingRound
+            )
+            .futureValue should not be empty
+          sv1ScanBackend.appState.store
+            .listSvRewardCouponsByBeneficiary(
+              aliceParty,
+              Seq(issuingRoundNumber, notIssuingRoundNumber),
+              PageLimit.tryCreate(10),
+            )
+            .futureValue
+            .map(_.contract.contractId) should contain theSameElementsAs Seq(
+            coupon1,
+            coupon2,
+            couponOfNotIssuingRound,
+          )
+        }
+      }
+
+      val amuletsBefore = amuletsOfAlice().map(_.id).toSet
+      actAndCheck(
+        "alice tops up the lock with 25% of her coupons, through Scan's " +
+          "choice context and a transfer of 0 CC", {
+          tsv1Operations.executeTransfer(
+            aliceParticipant,
+            NonEmptyList.one(alice),
+            GovernanceLockUtil.lockManagerParty,
+            BigDecimal(0),
+            description = Some(
+              makeInputLockMemo(CreateLock, lockKind, topUpLockSubject)(
+                LockControllers()
+              ) + s"&${GovernanceLockUtil.Memo.svRewardCouponPercentageKey}=" +
+                svRewardCouponPercentage
+            ),
+            // The coupons fund the lock, not the sender's holdings
+            wait = false,
+          )
+        },
+      )(
+        "the lock grew by 25% of the minted amount, the rest is liquid, and " +
+          "only the coupons of the issuing round are archived",
+        _ => {
+          val locks = governanceLocksFor(aliceParticipant, aliceParty)
+            .filter(_.data.specification == topUpLockSpecification)
+          BigDecimal(locks.loneElement.data.amount) shouldBe
+            lockAmount + mintedAmount * svRewardCouponPercentage
+          amuletsOfAlice()
+            .filterNot(amulet => amuletsBefore.contains(amulet.id))
+            .map(amulet => BigDecimal(amulet.data.amount.initialAmount))
+            .loneElement shouldBe
+            mintedAmount * (1 - svRewardCouponPercentage)
+          val activeCoupons = aliceParticipant.ledger_api_extensions.acs
+            .filterJava(splice.amulet.SvRewardCoupon.COMPANION)(aliceParty)
+            .map(_.id)
+          activeCoupons should contain(couponOfNotIssuingRound)
+          activeCoupons should contain noneOf (coupon1, coupon2)
+        },
+      )
+    }
 
   private def createAsDso[TCid](update: Update[Created[TCid]])(implicit
       env: SpliceTestConsoleEnvironment
