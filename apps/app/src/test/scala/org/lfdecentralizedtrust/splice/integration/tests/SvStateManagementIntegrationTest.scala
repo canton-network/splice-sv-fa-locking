@@ -37,14 +37,22 @@ import org.lfdecentralizedtrust.splice.integration.EnvironmentDefinition
 import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.SpliceTestConsoleEnvironment
 import org.lfdecentralizedtrust.splice.store.VoteResultsFilters
 import org.lfdecentralizedtrust.splice.sv.automation.delegatebased.CloseVoteRequestTrigger
-import org.lfdecentralizedtrust.splice.util.{Codec, VoteResultsV1TestUtil, TriggerTestUtil}
+import org.lfdecentralizedtrust.splice.util.{
+  Codec,
+  SwitchOverTimes,
+  VoteResultsV1TestUtil,
+  TriggerTestUtil,
+}
 
 import com.digitalasset.canton.console.CommandFailure
+import com.digitalasset.canton.logging.SuppressionRule
+import org.slf4j.event.Level
 
+import java.time.{Duration, Instant}
 import java.util.Optional
 import scala.collection.parallel.CollectionConverters.seqIsParallelizable
 import scala.concurrent.duration.DurationInt
-import scala.jdk.CollectionConverters.MapHasAsScala
+import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 
 class SvStateManagementIntegrationTest
@@ -413,12 +421,18 @@ class SvStateManagementIntegrationTest
 
   "At least 3 SVs can vote on changing the DsoRules Configuration" in { implicit env =>
     val newNumUnclaimedRewardsThreshold = 42
+    val unknownSwitchOverKey = "test/unknown-switch-over-key"
 
     clue("Initialize DSO with 4 SVs") {
       initDso()
       eventually() {
         sv1Backend.getDsoInfo().dsoRules.payload.svs should have size 4 withClue "dsoRules.svs"
       }
+    }
+
+    clue("The SV app lists the known switch-over keys") {
+      sv1Backend.listSwitchOverKeys().map(_.key) should contain theSameElementsAs
+        SwitchOverTimes.allKeys.map(_.key)
     }
 
     val (_, (voteRequestCid, initialNumUnclaimedRewardsThreshold)) = actAndCheck(
@@ -439,20 +453,32 @@ class SvStateManagementIntegrationTest
           dsoRulesConf.nextScheduledSynchronizerUpgrade,
           dsoRulesConf.voteCooldownTime,
           dsoRulesConf.nextScheduledLogicalSynchronizerUpgrade,
-          dsoRulesConf.svOperationsSwitchOverTimes,
+          Optional.of(
+            (dsoRulesConf.svOperationsSwitchOverTimes.toScala
+              .fold(Map.empty[String, Instant])(_.asScala.toMap) +
+              (unknownSwitchOverKey -> Instant.now().plus(Duration.ofDays(7)))).asJava
+          ),
           dsoRulesConf.governanceLockManagementConfig,
         )
 
         val action: ActionRequiringConfirmation =
           new ARC_DsoRules(new SRARC_SetConfig(new DsoRules_SetConfig(newConfig, Optional.empty())))
 
-        sv1Backend.createVoteRequest(
-          dsoInfo.svParty.toProtoPrimitive,
-          action,
-          "url",
-          "description",
-          dsoRulesConf.voteRequestTimeout,
-          None,
+        loggerFactory.assertLogsSeq(SuppressionRule.LevelAndAbove(Level.WARN))(
+          sv1Backend.createVoteRequest(
+            dsoInfo.svParty.toProtoPrimitive,
+            action,
+            "url",
+            "description",
+            dsoRulesConf.voteRequestTimeout,
+            None,
+          ),
+          entries =>
+            forAtLeast(1, entries)(
+              _.message should include(
+                s"unknown DsoRules switch-over key \"$unknownSwitchOverKey\""
+              )
+            ),
         )
       },
     )(
