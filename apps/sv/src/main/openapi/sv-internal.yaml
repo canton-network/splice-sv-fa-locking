@@ -278,6 +278,21 @@ paths:
           description: ok
         "400":
           $ref: "../../../../common/src/main/openapi/common-external.yaml#/components/responses/400"
+  /v0/admin/sv/switch-over-keys:
+    get:
+      tags: [ sv ]
+      x-jvm-package: sv_operator
+      operationId: "listSwitchOverKeys"
+      description: |
+        The switch-over keys that this SV app version reads, with descriptions,
+        date-selection guidance and per-key offsets for the SV UI.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSwitchOverKeysResponse"
   /v0/admin/sv/amulet-price/votes:
     get:
       tags: [sv]
@@ -664,6 +679,37 @@ paths:
 
 components:
   schemas:
+    ListSwitchOverKeysResponse:
+      type: object
+      required: [ keys ]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/SwitchOverKeyInfo"
+    SwitchOverKeyInfo:
+      type: object
+      required: [ key, scope, description, guidance, default_offset ]
+      properties:
+        key:
+          type: string
+        scope:
+          type: string
+          enum: [ dso_rules, amulet_rules ]
+          description: |
+            `dso_rules` for `svOperationsSwitchOverTimes` in the `DsoRules` config,
+            `amulet_rules` for `amuletSwitchOverTimes` in the `AmuletRules` config.
+        description:
+          type: string
+        guidance:
+          type: string
+        default_offset:
+          type: string
+          description: ISO-8601 duration relative to the effective date, e.g. `PT24H`.
+        min_offset:
+          type: string
+          description: |
+            ISO-8601 duration relative to the effective date. Absent means no minimum.
     GetMigrationIdResponse:
       type: object
       required:
