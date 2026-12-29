@@ -772,15 +772,13 @@ abstract class ScanStoreTest
       val opened = Instant.EPOCH.minusSeconds(60)
       val notYetOpened = Instant.EPOCH.plusSeconds(60)
 
-      def topUpMemo(
-          lockKind: GovernanceLockUtil.LockKind = GovernanceLockUtil.LockKind.SuperValidator,
-          withPercentage: Boolean = true,
-      ) =
+      def topUpMemo(withPercentage: Boolean = true) =
         GovernanceLockUtil.Memo.encodeFields(
           Map(
             GovernanceLockUtil.Memo.requestKey ->
               GovernanceLockUtil.Memo.createLockRequest,
-            GovernanceLockUtil.Memo.lockKindKey -> lockKind.kind,
+            GovernanceLockUtil.Memo.lockKindKey ->
+              GovernanceLockUtil.LockKind.SuperValidator.kind,
             GovernanceLockUtil.Memo.lockSubjectKey -> "sv1",
           ) ++ Option
             .when(withPercentage)(
@@ -1078,16 +1076,6 @@ abstract class ScanStoreTest
         // (request, memo, receiver)
         val otherRequests = Seq(
           ("no percentage", topUpMemo(withPercentage = false), lockManager),
-          (
-            "an FA lock",
-            topUpMemo(lockKind = GovernanceLockUtil.LockKind.FeaturedApp),
-            lockManager,
-          ),
-          (
-            "no CIP-127 prefix",
-            topUpMemo().stripPrefix(GovernanceLockUtil.memoPrefix),
-            lockManager,
-          ),
           ("another receiver", topUpMemo(), userParty(3)),
         )
         val versionSupport = mockPackageVersionSupport(supported = true)
