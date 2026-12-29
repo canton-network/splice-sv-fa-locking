@@ -14,6 +14,7 @@ import org.lfdecentralizedtrust.splice.store.{
   UpdateHistory,
   UpdateHistoryTestBase,
 }
+import org.lfdecentralizedtrust.splice.scan.automation.ScanExtraActivityIngestionService
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbActivityRecordMetaStore,
   DbAppActivityRecordStore,
@@ -1168,6 +1169,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
             mkExtraRecord(12L, t3, "carol::p", 300L),
           )
         )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(t3)
         events <- ctx.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
       } yield {
         val byUpdateId: Map[String, Option[ExtraActivityRecordT]] = events.map {
@@ -1193,9 +1195,11 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         _ <- ctx1.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
           Seq(mkExtraRecord(10L, t, "alice::p", 100L))
         )
+        _ = ctx1.extraActivityIngestion.advanceLastIngestedRecordTime(t)
         _ <- ctx2.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
           Seq(mkExtraRecord(10L, t, "bob::p", 999L))
         )
+        _ = ctx2.extraActivityIngestion.advanceLastIngestedRecordTime(t)
         fromCtx1 <- ctx1.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
         fromCtx2 <- ctx2.eventStore.getEventsWithExtras(None, domainMigrationId, pageLimit)
       } yield {
@@ -1223,6 +1227,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         _ <- ctx.extraActivityRecordStore.insertExtraActivityRecordsForTesting(
           Seq(mkExtraRecord(10L, t1, "alice::p", 100L))
         )
+        _ = ctx.extraActivityIngestion.advanceLastIngestedRecordTime(t1)
         e1 <- ctx.eventStore.getEventByUpdateIdWithExtras(tx1.getUpdateId, domainMigrationId)
         e2 <- ctx.eventStore.getEventByUpdateIdWithExtras(tx2.getUpdateId, domainMigrationId)
       } yield {
@@ -1499,6 +1504,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
       verdictStore: DbScanVerdictStore,
       updateHistory: UpdateHistory,
       extraActivityRecordStore: DbExtraActivityRecordStore,
+      extraActivityIngestion: ScanExtraActivityIngestionService,
       eventStore: ScanEventStore,
   )
 
@@ -1519,8 +1525,27 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         initialRound = 0L,
         loggerFactory,
       )
+      metaStore = new DbActivityRecordMetaStore(
+        storage.underlying,
+        mock[UpdateHistory],
+        extra,
+        DbActivityRecordMetaStore.IngestionVersions(1, 0),
+        isFirstSv = false,
+        loggerFactory,
+      )
+      ingestion = new ScanExtraActivityIngestionService(
+        extraActivityRecordStore = extra,
+        activityRecordMetaStore = metaStore,
+        domainMigrationId = migrationId,
+        initialRound = 0L,
+        dsoParty = dsoParty,
+        synchronizerId = dummyDomain,
+        rewardsReferenceStore = mock[ScanRewardsReferenceStore],
+        storage = storage.underlying,
+        loggerFactory = loggerFactory,
+      )
       es = new ScanEventStore(vs, uh, extra, loggerFactory)
-    } yield EventStoreCtx(vs, uh, extra, es)
+    } yield EventStoreCtx(vs, uh, extra, ingestion, es)
 
   override protected def cleanDb(
       storage: DbStorage

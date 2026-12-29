@@ -88,7 +88,8 @@ class ScanExtraActivityIngestionService(
 
   def lastIngestedRecordTime: Option[CantonTimestamp] = lastIngestedRecordTimeRef.get()
 
-  private def advanceLastIngestedRecordTime(ts: CantonTimestamp): Unit = {
+  @VisibleForTesting
+  private[scan] def advanceLastIngestedRecordTime(ts: CantonTimestamp): Unit = {
     val _ = lastIngestedRecordTimeRef.updateAndGet {
       case curr @ Some(c) if ts < c => curr
       case _ => Some(ts)
