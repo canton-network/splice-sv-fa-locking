@@ -46,6 +46,11 @@
     - SV app automation now merges a provider's duplicate featured app rights into one, up to 100 at a time.
       It checks every minute by default (`merge-featured-app-rights-interval`).
 
+    - The SV UI now suggests the known switch-over keys (currently only for `DsoRules`) in config vote requests,
+      shows a description and date-selection guidance for the selected key, and applies a per-key minimum
+      switch-over time. Free-text keys are still accepted. The SV UI marks unknown keys in the vote request
+      form and in vote review, and the SV app logs a warning when a vote request adds or changes an unknown key.
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
