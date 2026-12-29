@@ -1623,7 +1623,7 @@ class ScanEventStoreTest extends StoreTestBase with HasExecutionContext with Spl
         storage = storage.underlying,
         loggerFactory = loggerFactory,
       )
-      es = new ScanEventStore(vs, uh, extra, ingestion, loggerFactory)
+      es = new ScanEventStore(vs, uh, extra, () => ingestion.lastIngestedRecordTime, loggerFactory)
     } yield EventStoreCtx(vs, uh, extra, ingestion, es)
 
   override protected def cleanDb(

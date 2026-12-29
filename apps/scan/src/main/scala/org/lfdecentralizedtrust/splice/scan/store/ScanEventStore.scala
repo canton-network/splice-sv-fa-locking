@@ -6,7 +6,6 @@ package org.lfdecentralizedtrust.splice.scan.store
 import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.logging.NamedLogging
 import com.digitalasset.canton.tracing.TraceContext
-import org.lfdecentralizedtrust.splice.scan.automation.ScanExtraActivityIngestionService
 import org.lfdecentralizedtrust.splice.scan.store.db.{
   DbAppActivityRecordStore,
   DbExtraActivityRecordStore,
@@ -25,7 +24,7 @@ class ScanEventStore(
     val verdictStore: DbScanVerdictStore,
     val updateHistory: UpdateHistory,
     val extraActivityRecordStore: DbExtraActivityRecordStore,
-    val extraActivityIngestion: ScanExtraActivityIngestionService,
+    extrasLastIngestedRecordTime: () => Option[CantonTimestamp],
     protected val loggerFactory: NamedLoggerFactory,
 )(implicit ec: ExecutionContext)
     extends NamedLogging {
@@ -49,7 +48,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
-        extraActivityIngestion.lastIngestedRecordTime,
+        extrasLastIngestedRecordTime(),
         currentMigrationId,
       )
       (verdictO, updateO) <- {
@@ -80,7 +79,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
-        extraActivityIngestion.lastIngestedRecordTime,
+        extrasLastIngestedRecordTime(),
         currentMigrationId,
       )
       (verdictO, updateO) <- {
@@ -120,7 +119,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
-        extraActivityIngestion.lastIngestedRecordTime,
+        extrasLastIngestedRecordTime(),
         currentMigrationId,
       )
       (updatesAll, verdictsAll) <- {
@@ -159,7 +158,7 @@ class ScanEventStore(
       currentCap <- resolveCurrentMigrationCap(
         verdictStore.lastIngestedRecordTime,
         updateHistory.lastIngestedRecordTime,
-        extraActivityIngestion.lastIngestedRecordTime,
+        extrasLastIngestedRecordTime(),
         currentMigrationId,
       )
       (updatesAll, verdictsAll) <- {
@@ -199,7 +198,7 @@ class ScanEventStore(
     resolveCurrentMigrationCap(
       verdictStore.lastIngestedRecordTime,
       updateHistory.lastIngestedRecordTime,
-      extraActivityIngestion.lastIngestedRecordTime,
+      extrasLastIngestedRecordTime(),
       currentMigrationId,
     ).map(ts => if (ts == CantonTimestamp.MinValue) None else Some(ts))
 

@@ -543,7 +543,7 @@ class ScanApp(
         scanVerdictStore,
         updateHistory,
         extraActivityRecordStore,
-        extraActivityIngestion,
+        () => extraActivityIngestion.lastIngestedRecordTime,
         loggerFactory,
       )(ec)
       _ = automation.registerPruneRewardAccountingTrigger(
