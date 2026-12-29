@@ -34,7 +34,10 @@ class ScanEventStore(
   type ExtraActivityRecordT = DbExtraActivityRecordStore.ExtraActivityRecordT
   type Verdict = (VerdictT, Seq[TransactionViewT])
   type Event = (Option[Verdict], Option[TreeUpdateWithMigrationId])
+  type EventWithExtras =
+    (Option[Verdict], Option[TreeUpdateWithMigrationId], Option[ExtraActivityRecordT])
 
+  /** Lean variant; HTTP responses must use [[getEventByUpdateIdWithExtras]] per CIP-104. */
   def getEventByUpdateId(
       updateId: String,
       currentMigrationId: Long,
@@ -65,6 +68,44 @@ class ScanEventStore(
     }
   }
 
+  /** Like [[getEventByUpdateId]] but also returns the matching [[ExtraActivityRecordT]], if any. */
+  def getEventByUpdateIdWithExtras(
+      updateId: String,
+      currentMigrationId: Long,
+  )(implicit tc: TraceContext): Future[Option[EventWithExtras]] = {
+    for {
+      currentCap <- resolveCurrentMigrationCap(
+        verdictStore.lastIngestedRecordTime,
+        updateHistory.lastIngestedRecordTime,
+        currentMigrationId,
+      )
+      (verdictO, updateO) <- {
+        updateHistory
+          .getUpdate(updateId)
+          .flatMap(update => verdictStore.getVerdictByUpdateId(updateId).map(_ -> update))
+      }
+      (verdictWithViewsO, extraO) <- {
+        val viewsF = verdictO match {
+          case Some(v) => verdictStore.listTransactionViews(v.rowId).map(views => Some((v, views)))
+          case None => Future.successful(None)
+        }
+        val extrasF = eventRecordTime(verdictO, updateO) match {
+          case Some(rt) => getExtraActivityRecords(Seq(rt)).map(_.get(rt))
+          case None => Future.successful(None)
+        }
+        viewsF.zip(extrasF)
+      }
+    } yield {
+      val isAllowed = ScanEventStore.allowF(afterO = None, currentMigrationId, currentCap)
+      val updateAllowed = updateO.forall(u => isAllowed(u.migrationId, u.update.update.recordTime))
+      val verdictAllowed = verdictO.forall(v => isAllowed(v.migrationId, v.recordTime))
+      if (!updateAllowed || !verdictAllowed) None
+      else if (updateO.isEmpty && verdictWithViewsO.isEmpty) None
+      else Some((verdictWithViewsO, updateO, extraO))
+    }
+  }
+
+  /** Lean variant; HTTP responses must use [[getEventsWithExtras]] per CIP-104. */
   def getEvents(
       afterO: Option[TimestampWithMigrationId],
       currentMigrationId: Long,
@@ -93,39 +134,57 @@ class ScanEventStore(
       viewsByVerdictRowId <- verdictStore.listTransactionViewsByVerdictRowIds(
         cappedVerdicts.map(_.rowId)
       )
-    } yield {
-      val verdictEntries: Iterator[(TimestampWithMigrationId, Verdict)] =
-        cappedVerdicts.iterator.map { v =>
-          val k = TimestampWithMigrationId(v.recordTime, v.migrationId)
-          k -> (v -> viewsByVerdictRowId.getOrElse(v.rowId, Seq.empty))
-        }
+    } yield mergeVerdictsAndUpdates(
+      cappedVerdicts,
+      viewsByVerdictRowId,
+      updatesAll.filter(u => isAllowed(u.migrationId, u.update.update.recordTime)),
+    ).iterator
+      .take(limit.limit)
+      .map(_._2)
+      .toSeq
+  }
 
-      val filteredUpdates =
-        updatesAll.filter(u => isAllowed(u.migrationId, u.update.update.recordTime))
-
-      val mergedSorted = {
-        val fromUpdates = filteredUpdates.iterator.foldLeft(
-          SortedMap.empty[
-            TimestampWithMigrationId,
-            (Option[Verdict], Option[TreeUpdateWithMigrationId]),
-          ]
-        ) { case (acc, u) =>
-          val k = TimestampWithMigrationId(u.update.update.recordTime, u.migrationId)
-          acc.updated(k, (None, Some(u)))
-        }
-        verdictEntries.foldLeft(fromUpdates) { case (acc, (k, v)) =>
-          acc.get(k) match {
-            case Some((_, uOpt)) => acc.updated(k, (Some(v), uOpt))
-            case None => acc.updated(k, (Some(v), None))
-          }
-        }
+  /** Like [[getEvents]] but also returns the matching [[ExtraActivityRecordT]] for each event, if any. */
+  def getEventsWithExtras(
+      afterO: Option[TimestampWithMigrationId],
+      currentMigrationId: Long,
+      limit: PageLimit,
+  )(implicit tc: TraceContext): Future[Seq[EventWithExtras]] = {
+    for {
+      currentCap <- resolveCurrentMigrationCap(
+        verdictStore.lastIngestedRecordTime,
+        updateHistory.lastIngestedRecordTime,
+        currentMigrationId,
+      )
+      (updatesAll, verdictsAll) <- {
+        val verdictsF = verdictStore.listVerdicts(
+          afterO = afterO,
+          includeImportUpdates = false,
+          limit = limit.limit,
+        )
+        val updatesF = updateHistory.getUpdatesWithoutImportUpdates(afterO, limit)
+        verdictsF.flatMap(verdicts => updatesF.map(_ -> verdicts))
       }
-
-      mergedSorted.iterator
-        .take(limit.limit)
-        .map(_._2)
-        .toSeq
-    }
+      isAllowed = ScanEventStore.allowF(afterO, currentMigrationId, currentCap)
+      cappedVerdicts = verdictsAll.filter(v => isAllowed(v.migrationId, v.recordTime))
+      filteredUpdates = updatesAll.filter(u => isAllowed(u.migrationId, u.update.update.recordTime))
+      recordTimes = (cappedVerdicts.map(_.recordTime) ++
+        filteredUpdates.map(_.update.update.recordTime)).distinct
+      (viewsByVerdictRowId, extrasByRecordTime) <- {
+        val viewsF = verdictStore.listTransactionViewsByVerdictRowIds(cappedVerdicts.map(_.rowId))
+        val extrasF = getExtraActivityRecords(recordTimes)
+        viewsF.zip(extrasF)
+      }
+    } yield mergeVerdictsAndUpdates(
+      cappedVerdicts,
+      viewsByVerdictRowId,
+      filteredUpdates,
+    ).iterator
+      .take(limit.limit)
+      .map { case (k, (vOpt, uOpt)) =>
+        (vOpt, uOpt, extrasByRecordTime.get(k.timestamp))
+      }
+      .toSeq
   }
 
   def getLatestEventRecordTime(
@@ -144,6 +203,9 @@ class ScanEventStore(
 
   /** `CantonTimestamp`-shaped facade over the micros-shaped
     * [[DbExtraActivityRecordStore.getRecordsByRecordTimes]].
+    *
+    * Demote to `private` once `HttpScanHandler` switches to the
+    * [[getEventsWithExtras]] / [[getEventByUpdateIdWithExtras]] variants.
     */
   def getExtraActivityRecords(recordTimes: Seq[CantonTimestamp])(implicit
       tc: TraceContext
@@ -176,6 +238,39 @@ class ScanEventStore(
       v <- verdictF
       u <- updateF
     } yield ScanEventStore.getCurrentMigrationCap(v, u)
+  }
+
+  // Verdict's recordTime wins when both are present; falls back to the update.
+  private def eventRecordTime(
+      verdictO: Option[VerdictT],
+      updateO: Option[TreeUpdateWithMigrationId],
+  ): Option[CantonTimestamp] =
+    verdictO
+      .map(_.recordTime)
+      .orElse(updateO.map(_.update.update.recordTime))
+
+  private def mergeVerdictsAndUpdates(
+      cappedVerdicts: Seq[VerdictT],
+      viewsByVerdictRowId: Map[Long, Seq[TransactionViewT]],
+      filteredUpdates: Seq[TreeUpdateWithMigrationId],
+  ): SortedMap[TimestampWithMigrationId, Event] = {
+    val verdictEntries: Iterator[(TimestampWithMigrationId, Verdict)] =
+      cappedVerdicts.iterator.map { v =>
+        val k = TimestampWithMigrationId(v.recordTime, v.migrationId)
+        k -> (v -> viewsByVerdictRowId.getOrElse(v.rowId, Seq.empty))
+      }
+    val fromUpdates = filteredUpdates.iterator.foldLeft(
+      SortedMap.empty[TimestampWithMigrationId, Event]
+    ) { case (acc, u) =>
+      val k = TimestampWithMigrationId(u.update.update.recordTime, u.migrationId)
+      acc.updated(k, (None, Some(u)))
+    }
+    verdictEntries.foldLeft(fromUpdates) { case (acc, (k, v)) =>
+      acc.get(k) match {
+        case Some((_, uOpt)) => acc.updated(k, (Some(v), uOpt))
+        case None => acc.updated(k, (Some(v), None))
+      }
+    }
   }
 }
 
