@@ -9,6 +9,7 @@ import {
   ListDsoRulesVoteRequestsResponse,
   ListFeaturedAppRightsByProviderResponse,
   ListOngoingValidatorOnboardingsResponse,
+  ListSwitchOverKeysResponse,
   LookupFeaturedAppRightByContractIdResponse,
   ListVoteRequestByTrackingCidResponse,
   LookupDsoRulesVoteRequestResponse,
@@ -126,6 +127,24 @@ export const buildSvMock = (svUrl: string): HttpHandler[] => [
 
   http.get(`${svUrl}/v0/admin/feature-support`, () => {
     return HttpResponse.json<FeatureSupportResponse>({});
+  }),
+
+  http.get(`${svUrl}/v0/admin/sv/switch-over-keys`, () => {
+    return HttpResponse.json<ListSwitchOverKeysResponse>({
+      keys: [
+        'no-featured-app-choice-context',
+        'cip-104/use-amended-calculation-after',
+        'cip-127/hide-featured-app-right-from-provider',
+        'cip-127/enable-featured-app-underlock-enforcement',
+      ].map(key => ({
+        key,
+        scope: 'dso_rules',
+        description: `Description of ${key}`,
+        guidance: `Guidance for ${key}`,
+        default_offset: 'PT24H',
+        min_offset: 'PT24H',
+      })),
+    });
   }),
 
   validatorLicensesHandler(svUrl),

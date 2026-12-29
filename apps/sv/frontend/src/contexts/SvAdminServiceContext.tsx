@@ -19,6 +19,7 @@ import {
   ListDsoRulesVoteRequestsResponse,
   ListDsoRulesVoteResultsResponse,
   ListFeaturedAppRightsByProviderResponse,
+  ListSwitchOverKeysResponse,
   ListSynchronizerRegistrationsResponse,
   LookupFeaturedAppRightByContractIdResponse,
   LookupSynchronizerRegistrationByContractIdResponse,
@@ -96,6 +97,7 @@ export interface SvAdminClient {
   listOpenMiningRounds: () => Promise<ListOpenMiningRoundsResponse>;
   getSequencerNodeStatus: () => Promise<openapi.NodeStatus>;
   getMediatorNodeStatus: () => Promise<openapi.NodeStatus>;
+  listSwitchOverKeys: () => Promise<ListSwitchOverKeysResponse>;
   featureSupport: () => Promise<openapi.FeatureSupportResponse>;
   getPartyToParticipant: (partyId: string) => Promise<GetPartyToParticipantResponseV1>;
   listFeaturedAppRightsByProvider: (
@@ -245,6 +247,9 @@ export const SvAdminClientProvider: React.FC<React.PropsWithChildren<SvAdminProp
       },
       getMediatorNodeStatus: async (): Promise<openapi.NodeStatus> => {
         return await svAdminClient.getMediatorNodeStatus();
+      },
+      listSwitchOverKeys: async (): Promise<ListSwitchOverKeysResponse> => {
+        return await svAdminClient.listSwitchOverKeys();
       },
       featureSupport: async (): Promise<openapi.FeatureSupportResponse> => {
         return await svAdminClient.featureSupport();
