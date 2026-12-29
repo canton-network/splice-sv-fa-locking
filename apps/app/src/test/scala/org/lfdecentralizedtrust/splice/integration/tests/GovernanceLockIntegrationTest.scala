@@ -53,8 +53,9 @@ class GovernanceLockIntegrationTest
         )(config)
       )
 
-  // The issuing round that the SV reward coupon top-up case creates. Every
-  // party sees it, so it is archived after the case, even if the case fails.
+  // The issuing round that the SV reward coupon top-up case creates. It is
+  // not party-specific, so all later test cases see it. That is why it is
+  // archived after the case, even if the case fails.
   private var issuingRoundToArchive: Option[splice.round.IssuingMiningRound.ContractId] = None
 
   override def testFinished(
