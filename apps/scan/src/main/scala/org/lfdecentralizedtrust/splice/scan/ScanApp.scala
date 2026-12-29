@@ -531,10 +531,8 @@ class ScanApp(
         config.automation.ingestion,
         config.parameters.defaultLimit,
       )
-      _ = {
-        automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
-        automation.registerRewardComputationTrigger(rewardsReferenceStore)
-      }
+      _ = automation.registerRewardsReferenceStoreIngestion(rewardsReferenceStore)
+      _ = automation.registerRewardComputationTrigger(rewardsReferenceStore)
       extraActivityIngestion = automation.registerExtraActivityIngestion(
         extraActivityRecordStore,
         activityRecordMetaStore,

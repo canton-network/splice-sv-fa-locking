@@ -39,7 +39,7 @@ class ScanEventStore(
   type EventWithExtras =
     (Option[Verdict], Option[TreeUpdateWithMigrationId], Option[ExtraActivityRecordT])
 
-  /** Lean variant; HTTP responses must use [[getEventByUpdateIdWithExtras]] per CIP-104. */
+  /** Lean variant; HTTP responses must use [[getEventByUpdateIdWithExtras]]. */
   def getEventByUpdateId(
       updateId: String,
       currentMigrationId: Long,
@@ -109,7 +109,7 @@ class ScanEventStore(
     }
   }
 
-  /** Lean variant; HTTP responses must use [[getEventsWithExtras]] per CIP-104. */
+  /** Lean variant; HTTP responses must use [[getEventsWithExtras]]. */
   def getEvents(
       afterO: Option[TimestampWithMigrationId],
       currentMigrationId: Long,
@@ -240,9 +240,7 @@ class ScanEventStore(
       u <- updateF
     } yield {
       val cap = ScanEventStore.getCurrentMigrationCap(v, u, memExtrasRt)
-      logger.debug(
-        s"resolveCurrentMigrationCap=$cap pinned by ${ScanEventStore.pinningSignal(v, u, memExtrasRt)}"
-      )
+      logger.debug(s"resolveCurrentMigrationCap=$cap v=$v u=$u e=$memExtrasRt")
       cap
     }
   }
@@ -311,21 +309,6 @@ object ScanEventStore {
       val vu = if (v < u) v else u
       if (vu < e) vu else e
     case _ => CantonTimestamp.MinValue
-  }
-
-  // Names the signal (verdict/update/extras) whose timestamp pins the cap.
-  def pinningSignal(
-      verdictMaxRt: Option[CantonTimestamp],
-      updateMaxRt: Option[CantonTimestamp],
-      extrasMaxRt: Option[CantonTimestamp],
-  ): String = (verdictMaxRt, updateMaxRt, extrasMaxRt) match {
-    case (Some(v), Some(u), Some(e)) =>
-      if (v <= u && v <= e) "verdict"
-      else if (u <= e) "update"
-      else "extras"
-    case (None, _, _) => "verdict=None"
-    case (_, None, _) => "update=None"
-    case (_, _, None) => "extras=None"
   }
 
 }
