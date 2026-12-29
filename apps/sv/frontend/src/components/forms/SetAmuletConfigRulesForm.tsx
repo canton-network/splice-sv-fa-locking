@@ -330,6 +330,7 @@ export const SetAmuletConfigRulesForm: () => JSX.Element = () => {
               title="Amulet switch-over times"
               effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
               currentEntries={defaultValues.switchOverTimes.entries}
+              scope="amulet_rules"
               readOnly={false}
             />
 

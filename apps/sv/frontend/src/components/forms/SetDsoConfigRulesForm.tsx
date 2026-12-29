@@ -379,6 +379,7 @@ export const SetDsoConfigRulesForm: () => JSX.Element = () => {
               title="SV operations switch-over times"
               effectiveDate={form.state.values.common.effectiveDate.effectiveDate}
               currentEntries={defaultValues.switchOverTimes.entries}
+              scope="dso_rules"
               readOnly={isReadOnly}
             />
 

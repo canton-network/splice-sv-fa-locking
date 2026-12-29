@@ -6,9 +6,8 @@ import {
   theme,
   UserProvider,
 } from '@canton-network/splice-common-frontend';
-import { replaceEqualDeep } from '@canton-network/splice-common-frontend-utils';
 import { ThemeProvider } from '@mui/material';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { Toaster } from 'sonner';
@@ -20,17 +19,7 @@ import { SvAppVotesHooksProvider } from '../contexts/SvAppVotesHooksContext';
 import { requireOperatorConfig, SvConfigProvider, useSvConfig } from '../utils';
 import { UserEvent } from '@testing-library/user-event';
 import { scanUrl } from './setup/setup';
-
-const testQueryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchInterval: 500,
-      structuralSharing: replaceEqualDeep,
-      retry: false,
-      gcTime: 0,
-    },
-  },
-});
+import { testQueryClient } from './testQueryClient';
 
 const WrapperProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const config = useSvConfig();

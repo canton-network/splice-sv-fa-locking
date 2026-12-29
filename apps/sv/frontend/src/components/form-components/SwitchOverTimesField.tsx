@@ -3,24 +3,36 @@
 import dayjs from 'dayjs';
 import { dateTimeFormatISO } from '@canton-network/splice-common-frontend-utils';
 import {
+  Autocomplete,
   Box,
   Button,
   Checkbox,
   FormControlLabel,
   IconButton,
   Stack,
+  TextField as MuiTextField,
   Tooltip,
   Typography,
 } from '@mui/material';
 import { DeleteOutlined, InfoOutlined } from '@mui/icons-material';
 import { withForm } from '../../hooks/form';
+import { useSwitchOverKeys, knownKeysOrNull } from '../../hooks/useSwitchOverKeys';
+import {
+  findKnownSwitchOverKey,
+  minSwitchOverTime,
+  UNKNOWN_SWITCH_OVER_KEY_WARNING,
+  type SwitchOverScope,
+} from '../../utils/switchOverKeys';
 import {
   validateSwitchOverTimes,
   visibleSwitchOverRows,
   type SwitchOverEntry,
 } from '../forms/formValidators';
 import type { CommonProposalFormData, ConfigFormData } from '../../utils/types';
-import { CREATE_PROPOSAL_FIELD_HELPER_SX } from '../../constants/createProposalLayout';
+import {
+  CREATE_PROPOSAL_FIELD_HELPER_SX,
+  CREATE_PROPOSAL_FIELD_LABEL_SX,
+} from '../../constants/createProposalLayout';
 
 interface SwitchOverCapableFormData {
   common: CommonProposalFormData;
@@ -29,9 +41,9 @@ interface SwitchOverCapableFormData {
 }
 
 const SWITCH_OVER_RULES =
-  'Each key must be unique and non-empty. Each new or changed switch-over time must be at least ' +
-  "1 day after the Effective Date, unless 'Allow non-future-dated switch-over times' is enabled " +
-  'or the proposal takes effect at threshold.';
+  'Each key must be unique and non-empty. Each new or changed switch-over time must be at or ' +
+  'after the minimum for its key (1 day after the Effective Date for unknown keys), unless ' +
+  "'Allow non-future-dated switch-over times' is enabled or the proposal takes effect at threshold.";
 
 export const SwitchOverTimesField = withForm({
   defaultValues: {} as SwitchOverCapableFormData, // type carrier only
@@ -40,11 +52,17 @@ export const SwitchOverTimesField = withForm({
     title: '',
     currentEntries: [] as SwitchOverEntry[],
     readOnly: false,
+    scope: 'dso_rules' as SwitchOverScope,
   },
-  render: ({ form, effectiveDate, title, currentEntries, readOnly }) => {
+  render: ({ form, effectiveDate, title, currentEntries, readOnly, scope }) => {
     const allowNonFutureDated = form.state.values.switchOverTimes.allowNonFutureDated;
-    const rowFloor = allowNonFutureDated ? null : dayjs(effectiveDate).add(1, 'day');
-    const defaultNewTime = () => dayjs(effectiveDate).add(1, 'day').format(dateTimeFormatISO);
+    // withForm renders this function as a React component, so hooks are allowed here.
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const keysState = useSwitchOverKeys(scope);
+    const knownKeys = knownKeysOrNull(keysState);
+    const effective = form.state.values.common.effectiveDate.effectiveDate;
+    const isNewRow = (key: string) => !currentEntries.some(c => c.key.trim() === key.trim());
+    const defaultNewTime = () => dayjs(effectiveDate).add(24, 'hour').format(dateTimeFormatISO);
 
     return (
       <Stack spacing={2}>
@@ -59,6 +77,15 @@ export const SwitchOverTimesField = withForm({
             />
           </Tooltip>
         </Box>
+        {keysState.status === 'error' && !readOnly && (
+          <Typography
+            component="p"
+            data-testid="switchover-keys-unavailable"
+            sx={{ ...CREATE_PROPOSAL_FIELD_HELPER_SX, color: 'text.secondary' }}
+          >
+            Known switch-over keys are not available
+          </Typography>
+        )}
 
         <form.Field
           name="switchOverTimes.entries"
@@ -71,7 +98,8 @@ export const SwitchOverTimesField = withForm({
                 form.state.values.switchOverTimes.entries,
                 form.state.values.switchOverTimes.allowNonFutureDated,
                 form.state.values.common.effectiveDate.effectiveDate,
-                currentEntries
+                currentEntries,
+                knownKeys
               ),
             onChangeListenTo: ['common.effectiveDate', 'switchOverTimes.allowNonFutureDated'],
           }}
@@ -87,13 +115,92 @@ export const SwitchOverTimesField = withForm({
                       onChange: () => void form.validateField('switchOverTimes.entries', 'change'),
                     }}
                   >
-                    {field => (
-                      <field.TextField
-                        id={`switchover-key-${i}`}
-                        title="Key"
-                        muiTextFieldProps={{ placeholder: 'e.g. amulet-v2', disabled: readOnly }}
-                      />
-                    )}
+                    {field => {
+                      const value = field.state.value ?? '';
+                      const used = new Set(
+                        arrayField.state.value.filter((_, j) => j !== i).map(e => e.key.trim())
+                      );
+                      const options = (knownKeys ?? [])
+                        .filter(k => !used.has(k.key))
+                        .map(k => k.key);
+                      const known = findKnownSwitchOverKey(knownKeys, value);
+                      return (
+                        <Box sx={{ flex: 1, minWidth: 320 }}>
+                          <Typography
+                            component="label"
+                            htmlFor={`switchover-key-${i}`}
+                            sx={{ ...CREATE_PROPOSAL_FIELD_LABEL_SX, display: 'block', mb: 1 }}
+                          >
+                            Key
+                          </Typography>
+                          <Autocomplete
+                            freeSolo
+                            id={`switchover-key-${i}`}
+                            disabled={readOnly}
+                            options={options}
+                            loading={keysState.status === 'loading'}
+                            inputValue={value}
+                            onInputChange={(_, v) => field.handleChange(v)}
+                            onChange={(_, picked) => {
+                              if (typeof picked !== 'string') return;
+                              const pickedInfo = findKnownSwitchOverKey(knownKeys, picked);
+                              if (pickedInfo && isNewRow(picked)) {
+                                form.setFieldValue(
+                                  `switchOverTimes.entries[${i}].time`,
+                                  dayjs(effective)
+                                    .add(pickedInfo.defaultOffset)
+                                    .format(dateTimeFormatISO)
+                                );
+                              }
+                            }}
+                            renderOption={(props, option) => {
+                              const { key: liKey, ...rest } = props;
+                              return (
+                                <li key={liKey} {...rest}>
+                                  <Box>
+                                    <Typography variant="body2">{option}</Typography>
+                                    <Typography variant="caption" color="text.secondary">
+                                      {findKnownSwitchOverKey(knownKeys, option)?.description}
+                                    </Typography>
+                                  </Box>
+                                </li>
+                              );
+                            }}
+                            renderInput={params => (
+                              <MuiTextField
+                                {...params}
+                                placeholder="e.g. amulet-v2"
+                                slotProps={{
+                                  ...params.slotProps,
+                                  htmlInput: {
+                                    ...params.slotProps.htmlInput,
+                                    'data-testid': `switchover-key-${i}`,
+                                  },
+                                }}
+                              />
+                            )}
+                          />
+                          {known ? (
+                            <Typography
+                              component="div"
+                              data-testid={`switchover-key-description-${i}`}
+                              sx={CREATE_PROPOSAL_FIELD_HELPER_SX}
+                            >
+                              <div>{known.description}</div>
+                              <div>{known.guidance}</div>
+                            </Typography>
+                          ) : knownKeys && value.trim() !== '' ? (
+                            <Typography
+                              component="p"
+                              data-testid={`switchover-key-warning-${i}`}
+                              sx={{ ...CREATE_PROPOSAL_FIELD_HELPER_SX, color: 'warning.main' }}
+                            >
+                              {UNKNOWN_SWITCH_OVER_KEY_WARNING}
+                            </Typography>
+                          ) : null}
+                        </Box>
+                      );
+                    }}
                   </form.AppField>
 
                   <form.AppField
@@ -106,7 +213,12 @@ export const SwitchOverTimesField = withForm({
                       <field.DateField
                         id={`switchover-time-${i}`}
                         title="Switch-over time"
-                        minDate={rowFloor}
+                        minDate={minSwitchOverTime(
+                          arrayField.state.value[i]?.key ?? '',
+                          effective,
+                          allowNonFutureDated,
+                          knownKeys
+                        )}
                         disabled={readOnly}
                       />
                     )}
@@ -116,6 +228,8 @@ export const SwitchOverTimesField = withForm({
                     aria-label="remove switch-over"
                     data-testid={`switchover-remove-${i}`}
                     disabled={readOnly}
+                    // Centre on the 56px inputs below the 22px + 8px field labels.
+                    sx={{ mt: '38px' }}
                     onClick={() => arrayField.removeValue(i)}
                   >
                     <DeleteOutlined />
@@ -141,7 +255,8 @@ export const SwitchOverTimesField = withForm({
               state.values.switchOverTimes.entries,
               state.values.switchOverTimes.allowNonFutureDated,
               state.values.common.effectiveDate.effectiveDate,
-              currentEntries
+              currentEntries,
+              knownKeys
             )
           }
         >

@@ -23,6 +23,7 @@ import { vi, afterAll, afterEach, beforeAll } from 'vitest';
 
 import { buildServer } from '../mocks/server';
 import { config } from './config';
+import { testQueryClient } from '../testQueryClient';
 import { DetachedWindowAPI } from 'happy-dom';
 
 // Provide an implementation for webcrypto when generating insecure jwts in the app
@@ -57,6 +58,8 @@ afterAll(() => {
 afterEach(() => {
   server.resetHandlers();
   cleanup();
+  // Only the switch-over keys: clearing the whole client breaks tests that rely on cached queries.
+  testQueryClient.removeQueries({ queryKey: ['listSwitchOverKeys'] });
   toast.dismiss();
   vi.useRealTimers();
 });
