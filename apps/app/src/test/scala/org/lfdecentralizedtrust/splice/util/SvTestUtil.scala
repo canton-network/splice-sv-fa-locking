@@ -29,6 +29,7 @@ import org.lfdecentralizedtrust.splice.integration.tests.SpliceTests.{
   TestCommon,
 }
 import org.lfdecentralizedtrust.splice.util.SvTestUtil.ConfirmingSv
+import org.lfdecentralizedtrust.splice.util.SwitchOverKey
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.topology.PartyId
@@ -291,14 +292,14 @@ trait SvTestUtil extends TestCommon {
 
   /** Requests a vote that sets the switch-over time for `key` and keeps the other switch-over times. */
   def setSvOperationsSwitchOverTime(
-      key: String,
+      key: SwitchOverKey,
       switchOverTime: CantonTimestamp,
   )(implicit env: SpliceTestConsoleEnvironment): Unit = {
     val config = sv1Backend.getDsoInfo().dsoRules.payload.config
     val switchOverTimes =
       config.svOperationsSwitchOverTimes.toScala.fold(Map.empty[String, java.time.Instant])(
         _.asScala.toMap
-      ) + (key -> switchOverTime.toInstant)
+      ) + (key.key -> switchOverTime.toInstant)
     val newConfig = new DsoRulesConfig(
       config.numUnclaimedRewardsThreshold,
       config.numMemberTrafficContractsThreshold,

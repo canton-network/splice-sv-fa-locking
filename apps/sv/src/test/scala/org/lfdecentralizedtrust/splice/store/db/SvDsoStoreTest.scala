@@ -4833,12 +4833,12 @@ class DbSvDsoStoreTest
         val config = dsoRules(svOperationsSwitchOverTimes = switchOverTimes).payload.config
         FeaturedAppUnderlockConfig.fromDsoRulesConfig(config, asOf).enforcementEnabled
       }
-      val key = SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement
+      val key = SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement.key
       enabledAt(Map(key -> asOf.minusSeconds(1).toInstant)) shouldBe true
       enabledAt(Map(key -> asOf.toInstant)) shouldBe true
       enabledAt(Map(key -> asOf.plusSeconds(1).toInstant)) shouldBe false
       enabledAt(
-        Map(SwitchOverTimes.HideFeaturedAppRightFromProvider -> asOf.minusSeconds(1).toInstant)
+        Map(SwitchOverTimes.HideFeaturedAppRightFromProvider.key -> asOf.minusSeconds(1).toInstant)
       ) shouldBe false
     }
   }

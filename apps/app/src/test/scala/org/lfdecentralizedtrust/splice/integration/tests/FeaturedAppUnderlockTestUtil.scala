@@ -27,7 +27,7 @@ trait FeaturedAppUnderlockTestUtil extends TestCommon {
       config.copy(
         initialSvOperationsSwitchOverTimes = Some(
           config.initialSvOperationsSwitchOverTimes.getOrElse(Map.empty) +
-            (SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement -> CantonTimestamp.Epoch)
+            (SwitchOverTimes.EnableFeaturedAppUnderlockEnforcement.key -> CantonTimestamp.Epoch)
         ),
         initialGovernanceLockManagementConfig = Some(
           InitialGovernanceLockManagementConfig(
