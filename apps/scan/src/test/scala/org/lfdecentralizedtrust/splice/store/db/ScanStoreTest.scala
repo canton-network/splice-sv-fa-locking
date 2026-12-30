@@ -338,6 +338,13 @@ abstract class ScanStoreTest
       )
     }
 
+    "ingest SvRewardCoupons of the DSO and skip those of other parties" in {
+      testDsoScopedIngestion(
+        splice.amulet.SvRewardCoupon.COMPANION,
+        dso => svRewardCoupon(1, userParty(2), user1, 10, dso = dso),
+      )
+    }
+
     "listGovernanceLocksByKey" should {
       val owner = userParty(1)
       val sv1 = new splice.governancelock.governancelockkind.GLK_SuperValidatorRightsOwner("sv1")

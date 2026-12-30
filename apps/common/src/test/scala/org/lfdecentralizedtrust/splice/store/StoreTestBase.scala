@@ -933,12 +933,13 @@ abstract class StoreTestBase
       beneficiary: PartyId,
       weight: Long,
       contractId: String = nextCid(),
+      dso: PartyId = dsoParty,
   ): Contract[amuletCodegen.SvRewardCoupon.ContractId, amuletCodegen.SvRewardCoupon] =
     contract(
       identifier = amuletCodegen.SvRewardCoupon.TEMPLATE_ID_WITH_PACKAGE_ID,
       contractId = new amuletCodegen.SvRewardCoupon.ContractId(contractId),
       payload = new amuletCodegen.SvRewardCoupon(
-        dsoParty.toProtoPrimitive,
+        dso.toProtoPrimitive,
         sv.toProtoPrimitive,
         beneficiary.toProtoPrimitive,
         new Round(round),
