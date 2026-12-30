@@ -6,6 +6,7 @@ package org.lfdecentralizedtrust.splice.integration.tests
 import cats.data.NonEmptyList
 import cats.syntax.foldable.*
 import com.daml.ledger.javaapi.data.codegen.ContractId
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.topology.PartyId
 import com.daml.ledger.javaapi.data.codegen.{Created, Update}
 import org.lfdecentralizedtrust.splice.codegen.java.splice
@@ -31,6 +32,7 @@ import java.time.Duration
 import java.util.Optional
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
+import scala.util.control.NonFatal
 
 @org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25
 class GovernanceLockIntegrationTest
@@ -62,17 +64,35 @@ class GovernanceLockIntegrationTest
       testName: String,
       env: SpliceTestConsoleEnvironment,
   ): Unit =
-    try {
-      val toArchive = issuingRoundToArchive
+    try issuingRoundToArchive.foreach(archiveIssuingRound(_)(env))
+    catch {
+      // Logged, as throwing it would replace the test case's own failure
+      case NonFatal(e) =>
+        logger.error(s"Failed to archive the issuing round of '$testName'", e)
+    } finally {
       issuingRoundToArchive = None
-      toArchive.foreach { issuingRound =>
-        sv1Backend(env).participantClientWithAdminToken.ledger_api_extensions.commands
-          .submitJava(
-            Seq(dsoParty(env)),
-            issuingRound.exerciseArchive().commands.asScala.toSeq,
+      super.testFinished(testName, env)
+    }
+
+  private def archiveIssuingRound(
+      issuingRound: splice.round.IssuingMiningRound.ContractId
+  )(implicit env: SpliceTestConsoleEnvironment): Unit =
+    actAndCheck(
+      "the DSO party archives the issuing round",
+      sv1Backend.participantClientWithAdminToken.ledger_api_extensions.commands
+        .submitJava(
+          Seq(dsoParty),
+          issuingRound.exerciseArchive().commands.asScala.toSeq,
+        ),
+    )(
+      "Scan no longer has the issuing round",
+      _ =>
+        sv1ScanBackend.appState.store.multiDomainAcsStore
+          .lookupContractById(splice.round.IssuingMiningRound.COMPANION)(
+            issuingRound
           )
-      }
-    } finally super.testFinished(testName, env)
+          .futureValue shouldBe empty,
+    ).discard
 
   private val lockKind = GovernanceLockUtil.LockKind.SuperValidator
   private val lockSubject = "sv1"
