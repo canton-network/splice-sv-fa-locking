@@ -229,8 +229,10 @@ test_governanceLockRequestTSv1Parser = do
     (run lockManagerParty $
       request "create-lock"
         :: (svRewardCouponPercentageMemoKey, "1.0")
-        :: svLock)
-    \_ -> pure ()
+        :: svLock) \case
+    GLR_CreateGovernanceLock _ svRewardCouponPercentage ->
+      svRewardCouponPercentage === Some 1.0
+    _ -> fail "Expected GLR_CreateGovernanceLock"
   forA_ ["-0.1", "0.0", "1.1"] \percentage ->
     expectRequestErrors
       [errorInMemoKeyMessage svRewardCouponPercentageMemoKey $
