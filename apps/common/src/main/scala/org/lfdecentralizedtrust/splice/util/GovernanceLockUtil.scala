@@ -224,29 +224,37 @@ object GovernanceLockUtil {
 
     /** Parses the `key=value` fields of a memo. Accepts exactly the memos
       * the ledger accepts, so Scan adds the contracts a request needs
-      * whenever the ledger can execute it: an empty value (`note=`) is
-      * valid, and a repeated key is an error.
+      * whenever the ledger can execute it.
+      *
+      * TODO(canton-network/splice-sv-fa-locking#332): "Accepts exactly the
+      *   memos the ledger accepts" may not hold yet until #332 is completed.
       */
     def parseFields(memo: String): Either[String, Fields] =
-      memo
-        .stripPrefix(memoPrefix)
-        // `-1` keeps a trailing empty field, which the ledger rejects
-        .split("&", -1)
-        .toList
-        .traverse(field =>
-          // `-1` keeps an empty value
-          field.split("=", -1) match {
-            case Array(k, v) => Right((k, v))
-            case _ => Left(s"Expected `key=value`, got: $field")
-          }
+      for {
+        params <- Either.cond(
+          memo.startsWith(memoPrefix),
+          memo.stripPrefix(memoPrefix),
+          s"Memo must start with $memoPrefix, got: '$memo'",
         )
-        .flatMap(_.foldLeftM(Map.empty: Fields) { case (fields, (k, v)) =>
+        keyValues <- params
+          // `-1` keeps a trailing empty field, which the ledger rejects
+          .split("&", -1)
+          .toList
+          .traverse(field =>
+            // `-1` keeps an empty value
+            field.split("=", -1) match {
+              case Array(k, v) => Right((k, v))
+              case _ => Left(s"Expected `key=value`, got: $field")
+            }
+          )
+        fields <- keyValues.foldLeftM(Map.empty: Fields) { case (fields, (k, v)) =>
           Either.cond(
             !fields.contains(k),
             fields + (k -> v),
             s"Duplicate key in memo: $k",
           )
-        })
+        }
+      } yield fields
 
     private def parseRequiredField[A](fields: Fields, key: String)(
         parse: String => Either[String, A]
@@ -445,13 +453,18 @@ object GovernanceLockUtil {
       * sender's SV reward coupons, which needs the coupons and their issuing
       * rounds in the choice context. The ledger rejects the key in a
       * `create-lock` of another lock kind.
+      *
+      * Returns an error if the fields of the memo, or the percentage of
+      * such a request, can't be parsed.
       */
-    def isSvRewardCouponTopUp(memo: String): Boolean =
-      memo.startsWith(memoPrefix) &&
-        parseFields(memo).exists(fields =>
+    def isSvRewardCouponTopUp(memo: String): Either[String, Boolean] =
+      parseFields(memo).flatMap(fields =>
+        if (
           fields.get(requestKey).contains(createLockRequest) &&
-            fields.get(lockKindKey).contains(LockKind.SuperValidator.kind) &&
-            parseSvRewardCouponPercentage(fields).isRight
-        )
+          fields.get(lockKindKey).contains(LockKind.SuperValidator.kind) &&
+          fields.contains(svRewardCouponPercentageKey)
+        ) parseSvRewardCouponPercentage(fields).map(_ => true)
+        else Right(false)
+      )
   }
 }

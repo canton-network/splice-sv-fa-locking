@@ -395,13 +395,25 @@ class HttpTokenStandardTransferInstructionHandler(
             .map(_._2)
         )
         .getOrElse(Future.successful(Seq.empty))
+      isSvRewardCouponTopUp <-
+        if (receiver == GovernanceLockUtil.lockManagerParty)
+          GovernanceLockUtil.Memo
+            .isSvRewardCouponTopUp(
+              meta.values.getOrDefault(TokenStandardMetadata.reasonMetaKey, "")
+            )
+            .fold(
+              error =>
+                Future.failed(
+                  io.grpc.Status.INVALID_ARGUMENT
+                    .withDescription(s"Invalid governance lock memo: $error")
+                    .asRuntimeException()
+                ),
+              Future.successful(_),
+            )
+        else Future.successful(false)
       optSvRewardCouponTopUp <-
-        if (
-          receiver == GovernanceLockUtil.lockManagerParty &&
-          GovernanceLockUtil.Memo.isSvRewardCouponTopUp(
-            meta.values.getOrDefault(TokenStandardMetadata.reasonMetaKey, "")
-          )
-        ) getSvRewardCouponTopUp(dso, sender, openRound).map(Some(_))
+        if (isSvRewardCouponTopUp)
+          getSvRewardCouponTopUp(dso, sender, openRound).map(Some(_))
         else Future.successful(None)
     } yield build(
       optTransferPreapproval,

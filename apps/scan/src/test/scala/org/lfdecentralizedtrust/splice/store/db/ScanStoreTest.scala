@@ -1071,6 +1071,22 @@ abstract class ScanStoreTest
         }
       }
 
+      "fail if the memo can't be parsed" in {
+        for {
+          handler <- mkTopUpHandler(
+            issuingRounds = Seq.empty,
+            coupons = Seq.empty,
+            mockPackageVersionSupport(supported = true),
+          )
+          result <- getFactoryContext(handler, memo = "not a lock request")
+        } yield inside(result) { case Failure(e: StatusRuntimeException) =>
+          e.getStatus.getCode shouldBe Status.Code.INVALID_ARGUMENT
+          e.getStatus.getDescription should include(
+            "Invalid governance lock memo: Memo must start with"
+          )
+        }
+      }
+
       "add no coupons to other requests" in {
         val lockManager = GovernanceLockUtil.lockManagerParty
         // (request, memo, receiver)
