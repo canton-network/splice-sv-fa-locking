@@ -428,9 +428,9 @@ class HttpTokenStandardTransferInstructionHandler(
   }
 
   /** The sender's SV reward coupons that can be minted now, and their
-    * issuing rounds: coupons of the issuing rounds that have opened, oldest
-    * round first, at most the `maxNumInputs` of the open round in the
-    * context, as the ledger rejects a transfer with more inputs.
+    * issuing rounds: coupons of the issuing rounds that have opened and have
+    * SV issuance, oldest round first, at most the `maxNumInputs` of the open
+    * round in the context, as the ledger rejects a transfer with more inputs.
     */
   private def getSvRewardCouponTopUp(
       dso: PartyId,
@@ -461,14 +461,18 @@ class HttpTokenStandardTransferInstructionHandler(
       issuingRounds <- store.multiDomainAcsStore.listContracts(
         splice.round.IssuingMiningRound.COMPANION
       )
-      openedIssuingRounds = issuingRounds
+      mintableRounds = issuingRounds
         .map(_.contract)
-        .filter(_.payload.opensAt.isBefore(now.toInstant))
+        .filter(round =>
+          round.payload.opensAt.isBefore(now.toInstant) &&
+            // The ledger rejects a top-up whose coupons mint nothing
+            round.payload.issuancePerSvRewardCoupon.signum > 0
+        )
         .map(round => round.payload.round.number.longValue -> round)
         .toMap
       coupons <- store.listSvRewardCouponsByBeneficiary(
         sender,
-        openedIssuingRounds.keys.toSeq.sorted,
+        mintableRounds.keys.toSeq.sorted,
         PageLimit.tryCreate(
           math.max(1L, math.min(maxNumInputs, Limit.DefaultMaxPageSize.toLong)).toInt
         ),
@@ -481,13 +485,12 @@ class HttpTokenStandardTransferInstructionHandler(
               .withDescription(
                 s"No SV reward coupon of ${sender.toProtoPrimitive} can " +
                   "be minted now: " +
-                  (if (openedIssuingRounds.isEmpty)
-                     "no issuing round has opened."
+                  (if (mintableRounds.isEmpty)
+                     "no issuing round with SV issuance has opened."
                    else
-                     "none is in an issuing round that has opened " +
-                       "(rounds " +
-                       openedIssuingRounds.keys.toSeq.sorted
-                         .mkString(", ") +
+                     "none is in an issuing round with SV issuance that has " +
+                       "opened (rounds " +
+                       mintableRounds.keys.toSeq.sorted.mkString(", ") +
                        ").")
               )
               .asRuntimeException()
@@ -497,7 +500,7 @@ class HttpTokenStandardTransferInstructionHandler(
       issuingRounds = coupons
         .map(_.payload.round.number.longValue)
         .distinct
-        .flatMap(openedIssuingRounds.get),
+        .flatMap(mintableRounds.get),
     )
   }
 

@@ -267,6 +267,7 @@ abstract class StoreTestBase
       dso: PartyId,
       round: Long,
       opensAt: Instant = Instant.now().truncatedTo(ChronoUnit.MICROS),
+      issuancePerSvRewardCoupon: BigDecimal = 1.0,
   ) = {
     val template = new roundCodegen.IssuingMiningRound(
       dso.toProtoPrimitive,
@@ -274,7 +275,7 @@ abstract class StoreTestBase
       numeric(1.0), // issuancePerValidatorRewardCoupon
       numeric(1.0), // issuancePerFeaturedAppRewardCoupon
       numeric(2.0), // issuancePerUnfeaturedAppRewardCoupon
-      numeric(1.0), // issuancePerSvRewardCoupon
+      numeric(issuancePerSvRewardCoupon),
       opensAt,
       opensAt.plusSeconds(600),
       java.util.Optional.of(numeric(1.0)), // optIssuancePerValidatorFaucetCoupon

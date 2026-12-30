@@ -1035,6 +1035,31 @@ abstract class ScanStoreTest
         }
       }
 
+      "skip the coupons of a round without SV issuance" in {
+        val zeroIssuanceRound = issuingMiningRound(
+          dsoParty,
+          1,
+          opensAt = opened,
+          issuancePerSvRewardCoupon = 0,
+        )
+        val round2 = issuingMiningRound(dsoParty, 2, opensAt = opened)
+        val worthlessCoupon = svRewardCoupon(1, sv, owner, 10)
+        val coupon2 = svRewardCoupon(2, sv, owner, 10)
+        getTopUpFactory(
+          Seq(zeroIssuanceRound, round2),
+          Seq(worthlessCoupon, coupon2),
+          mockPackageVersionSupport(supported = true),
+          // The older, worthless coupon must not use up the limit
+          latestOpenRoundMaxNumInputs = 1,
+        ).map { result =>
+          val context = result.success.value
+          context.contractIdLists.get("sv-reward-coupons") shouldBe
+            Some(ids(coupon2))
+          context.contractIdLists.get("issuing-rounds") shouldBe
+            Some(ids(round2))
+        }
+      }
+
       "fail if no coupon of the sender can be minted" in {
         getTopUpFactory(
           Seq(issuingMiningRound(dsoParty, 1, opensAt = opened)),
@@ -1059,7 +1084,7 @@ abstract class ScanStoreTest
           inside(result) { case Failure(e: StatusRuntimeException) =>
             e.getStatus.getCode shouldBe Status.Code.FAILED_PRECONDITION
             e.getStatus.getDescription should include(
-              "no issuing round has opened"
+              "no issuing round with SV issuance has opened"
             )
           }
         }
