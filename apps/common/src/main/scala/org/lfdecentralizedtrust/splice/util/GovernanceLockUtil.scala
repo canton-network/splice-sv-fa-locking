@@ -192,10 +192,7 @@ object GovernanceLockUtil {
   def governanceLockTypeAndSubject(lock: gl.GovernanceLock): (StoreTypeAndKind, String) =
     specificationTypeAndSubject(lock.specification)
 
-  /** Basic parsers for governance lock memos, mirroring the memo parsers defined in
-    * `Splice.GovernanceLock.Request`. These parsers do no validation beyond what is needed to
-    * decode the memo fields.
-    */
+  /** Parsers for governance lock memos. See [[Memo.parseFields]]. */
   object Memo {
     type Fields = Map[String, String]
 
@@ -222,12 +219,11 @@ object GovernanceLockUtil {
     def encodeFields(fields: Fields): String =
       memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
 
-    /** Parses the `key=value` fields of a memo. Accepts exactly the memos
-      * the ledger accepts, so Scan adds the contracts a request needs
-      * whenever the ledger can execute it.
+    /** Parses the `key=value` fields of a memo. May reject a memo that the
+      * ledger accepts, but must not accept one that the ledger rejects.
       *
-      * TODO(canton-network/splice-sv-fa-locking#332): "Accepts exactly the
-      *   memos the ledger accepts" may not hold yet until #332 is completed.
+      * TODO(canton-network/splice-sv-fa-locking#332): test this against the
+      *   ledger's parser, and fix the known disparities.
       */
     def parseFields(memo: String): Either[String, Fields] =
       for {
