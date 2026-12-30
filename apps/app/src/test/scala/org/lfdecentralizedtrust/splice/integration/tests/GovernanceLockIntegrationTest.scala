@@ -130,6 +130,7 @@ class GovernanceLockIntegrationTest
       previousEventId: Option[String],
       sender: (PartyId, BigDecimal),
       receivers: Seq[(PartyId, BigDecimal)],
+      svRewardsUsed: BigDecimal = 0,
   ): Unit =
     checkTxHistory(
       wallet,
@@ -138,6 +139,7 @@ class GovernanceLockIntegrationTest
         entry.sender.value.amount shouldBe sender._2
         entry.receivers.map(r => (r.party, r.amount)) shouldBe
           receivers.map { case (party, amount) => (party.toProtoPrimitive, amount) }
+        entry.svRewardsUsed.getOrElse(BigDecimal(0)) shouldBe svRewardsUsed
       }),
       previousEventId = previousEventId,
       trafficTopups = IgnoreTopupsDevNet,
@@ -833,6 +835,7 @@ class GovernanceLockIntegrationTest
           .filterJava(splice.amulet.Amulet.COMPANION)(aliceParty)
 
       aliceWalletClient.tap(walletAmuletToUsd(lockAmount))
+      val aliceBeforeLock = latestEventId(aliceWalletClient)
       tsv1Operations.createGovernanceLock(
         aliceParticipant,
         alice,
@@ -841,6 +844,15 @@ class GovernanceLockIntegrationTest
         lockAmount,
         LockControllers(),
       )
+      // Also waits for the entry, so it isn't mistaken for the top-up's below
+      clue("alice's wallet history shows the funds of the initial lock") {
+        checkTransferHistory(
+          aliceWalletClient,
+          aliceBeforeLock,
+          sender = (aliceParty, -lockAmount),
+          receivers = Seq.empty,
+        )
+      }
 
       // 1000 and 3000 CC, of which a quarter is locked
       val coupon1 = svRewardCoupon(aliceParty, issuingRoundNumber, weight = 10)
@@ -881,6 +893,7 @@ class GovernanceLockIntegrationTest
       }
 
       val amuletsBefore = amuletsOfAlice().map(_.id).toSet
+      val aliceBeforeTopUp = latestEventId(aliceWalletClient)
       actAndCheck(
         "alice tops up the lock with 25% of her coupons, through Scan's " +
           "choice context and a transfer of 0 CC", {
@@ -919,6 +932,19 @@ class GovernanceLockIntegrationTest
           activeCoupons should contain noneOf (coupon1, coupon2)
         },
       )
+
+      clue(
+        "alice's wallet history shows the minted amount that was not locked, " +
+          "and the SV rewards used"
+      ) {
+        checkTransferHistory(
+          aliceWalletClient,
+          aliceBeforeTopUp,
+          sender = (aliceParty, mintedAmount * (1 - svRewardCouponPercentage)),
+          receivers = Seq.empty,
+          svRewardsUsed = mintedAmount,
+        )
+      }
     }
 
   private def createAsDso[TCid](update: Update[Created[TCid]])(implicit
