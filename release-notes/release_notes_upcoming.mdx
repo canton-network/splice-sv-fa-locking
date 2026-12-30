@@ -46,6 +46,24 @@
     - SV app automation now merges a provider's duplicate featured app rights into one, up to 100 at a time.
       It checks every minute by default (`merge-featured-app-rights-interval`).
 
+    - Once `splice-dso-governance` 0.1.33 is vetted, the SV UI's
+      "Unfeature Application" form asks only for the provider and creates
+      an `SRARC_CreateRevokeFeaturedAppRightInstruction` vote. Until then,
+      it creates `SRARC_RevokeFeaturedAppRight` votes for a picked contract
+      id. The SV and Scan UIs display both votes, and the SV UI's vote
+      details show whether the targeted featured app right still exists.
+      The SV app and Scan report the switch as
+      `revoke_featured_app_right_instruction` in their feature-support
+      endpoints: `supported`, `unsupported`, or `unknown` when they cannot
+      determine it. On `unknown` the SV UI keeps the form it shows, or
+      keeps loading.
+
+      The SV app's vote request API checks unfeature votes: it rejects
+      `SRARC_RevokeFeaturedAppRight` once `splice-dso-governance` 0.1.33 is
+      vetted, and `SRARC_CreateRevokeFeaturedAppRightInstruction` before
+      then. It also rejects both if the SV app doesn't know the featured app
+      right they target.
+
   - Scan
 
     - A Scan with bulk storage now loads the update history before its history start from bulk storage, and copies
@@ -101,11 +119,17 @@
 
     | Breaking API Changes | Protocol Changes  | Daml Model Changes |
     | :------------------- | :---------------- | :----------------- |
-    | no                   | no                | yes                |
+    | yes                  | no                | yes                |
 
     Details:
 
     - Breaking API Changes:
+
+      - Once `splice-dso-governance` 0.1.33 is vetted, the SV app rejects
+        `SRARC_RevokeFeaturedAppRight` vote requests. Instead, it expects an
+        `SRARC_CreateRevokeFeaturedAppRightInstruction` vote naming the
+        provider. It also rejects both if the SV app doesn't know
+        the featured app right they target.
 
     - Breaking Deployment Changes:
 

@@ -35,6 +35,10 @@ export interface UnfeatureAppProposal {
   rightContractId: string;
 }
 
+export interface UnfeatureAppInstructionProposal {
+  provider: string;
+}
+
 export interface UpdateFeatureAppProposal {
   rightContractId: string;
   newActivityWeight: string;
@@ -136,6 +140,7 @@ export type Proposal =
   | OffBoardMemberProposal
   | FeatureAppProposal
   | UnfeatureAppProposal
+  | UnfeatureAppInstructionProposal
   | UpdateSvRewardWeightProposal
   | RegisterSynchronizerProposal
   | ArchiveSynchronizerRegistrationProposal
@@ -152,6 +157,7 @@ export type ProposalActionMap = {
   SRARC_OffboardSv: OffBoardMemberProposal;
   SRARC_GrantFeaturedAppRight: FeatureAppProposal;
   SRARC_RevokeFeaturedAppRight: UnfeatureAppProposal;
+  SRARC_CreateRevokeFeaturedAppRightInstruction: UnfeatureAppInstructionProposal;
   SRARC_UpdateSvRewardWeight: UpdateSvRewardWeightProposal;
   SRARC_RegisterSynchronizer: RegisterSynchronizerProposal;
   SRARC_ArchiveSynchronizerRegistration: ArchiveSynchronizerRegistrationProposal;
@@ -198,6 +204,7 @@ export type SupportedActionTag =
   | 'SRARC_GrantFeaturedAppRight'
   | 'SRARC_OffboardSv'
   | 'SRARC_RevokeFeaturedAppRight'
+  | 'SRARC_CreateRevokeFeaturedAppRightInstruction'
   | 'SRARC_SetConfig'
   | 'SRARC_UpdateSvRewardWeight'
   | 'SRARC_RegisterSynchronizer'

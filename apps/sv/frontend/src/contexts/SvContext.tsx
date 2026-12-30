@@ -11,14 +11,21 @@ import { DsoRules } from '@daml.js/splice-dso-governance/lib/Splice/DsoRules';
 import { useDappModeConfig } from '../utils';
 import { useGovernanceReadClient } from './GovernanceReadClientContext';
 
+// Whether a query of the governance read client may run. In dApp mode it
+// reads Scan, which needs no authentication. Otherwise it reads the SV app,
+// which serves only a logged-in user, so the query needs to wait for the token.
+//
+// dApp mode mounts no UserProvider, so the user context is absent there.
+const useGovernanceReadEnabled = (): boolean => {
+  const dappMode = useDappModeConfig();
+  const userAccessToken = useContext(UserContext)?.userAccessToken;
+  return dappMode !== undefined || !!userAccessToken;
+};
+
 export const useDsoInfos = (): UseQueryResult<DsoInfo & Partial<SvInfo>> => {
   const { getDsoInfo } = useGovernanceReadClient();
-  const dappMode = useDappModeConfig();
-  // The SV app's /v1/dso endpoint requires authentication; Scan's (dApp mode) does not.
-  // The user context is absent in dApp mode, which mounts no UserProvider.
-  const userAccessToken = useContext(UserContext)?.userAccessToken;
   return useQuery({
-    enabled: dappMode !== undefined || !!userAccessToken,
+    enabled: useGovernanceReadEnabled(),
     queryKey: ['getDsoInfo', DsoRules, AmuletRules],
     queryFn: async () => {
       const resp = await getDsoInfo();
@@ -35,14 +42,35 @@ export const useDsoInfos = (): UseQueryResult<DsoInfo & Partial<SvInfo>> => {
   });
 };
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export const useFeatureSupport = (): UseQueryResult<{}> => {
+// TODO(canton-network/splice-sv-fa-locking#321): remove revokeInstructionFlag
+// and revokeFeaturedAppRightInstruction in useFeatureSupport.
+const revokeInstructionFlag = (flag: string | undefined): boolean | undefined => {
+  switch (flag) {
+    case 'supported':
+      return true;
+    case 'unknown':
+      return undefined;
+    default:
+      // 'unsupported', or left out by a Scan of an earlier release.
+      return false;
+  }
+};
+
+export const useFeatureSupport = (): UseQueryResult<{
+  // Undefined when the backend could not determine it.
+  revokeFeaturedAppRightInstruction: boolean | undefined;
+}> => {
   const { featureSupport } = useGovernanceReadClient();
   return useQuery({
+    enabled: useGovernanceReadEnabled(),
     queryKey: ['featureSupport'],
     queryFn: async () => {
-      await featureSupport();
-      return {};
+      const resp = await featureSupport();
+      return {
+        revokeFeaturedAppRightInstruction: revokeInstructionFlag(
+          resp.revoke_featured_app_right_instruction
+        ),
+      };
     },
   });
 };

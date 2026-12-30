@@ -21,6 +21,9 @@ object Tags {
   // Don't run this test when testing against splice-dso-governance < 0.1.32
   object SpliceDsoGovernance_0_1_32
       extends Tag("org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_32")
+  // Don't run this test when testing against splice-dso-governance < 0.1.33
+  object SpliceDsoGovernance_0_1_33
+      extends Tag("org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceDsoGovernance_0_1_33")
   // Don't run this test when testing against splice-amulet < 0.1.25
   object SpliceAmulet_0_1_25
       extends Tag("org.lfdecentralizedtrust.splice.util.scalatesttags.SpliceAmulet_0_1_25")

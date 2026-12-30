@@ -883,6 +883,7 @@ object SvApp {
       expiration: Json,
       effectiveTime: Optional[Instant],
       dsoStoreWithIngestion: AppStoreWithIngestion[SvDsoStore],
+      packageVersionSupport: PackageVersionSupport,
       retryProvider: RetryProvider,
       logger: TracedLogger,
   )(implicit
@@ -909,6 +910,7 @@ object SvApp {
           FeaturedAppRightValidator.validateFeaturedAppRightAction(
             decodedAction,
             dsoStoreWithIngestion.store,
+            packageVersionSupport,
           )
       }
     validated

@@ -483,9 +483,22 @@ components:
 
     FeatureSupportResponse:
       type: object
-      required: []
+      required:
+        - revoke_featured_app_right_instruction
       properties:
-        # Guardrails seems to be unhappy when there are no properties so we add a dummy property.
-        # Remove once you add an actual property.
-        dummy:
-          type: boolean
+        # TODO(canton-network/splice-sv-fa-locking#321): drop this field, or
+        # always report `supported` (decide).
+        revoke_featured_app_right_instruction:
+          description: |
+            Whether votes can use
+            `SRARC_CreateRevokeFeaturedAppRightInstruction`, i.e. whether
+            `splice-dso-governance` 0.1.33 or later is vetted for the DSO
+            party. `unknown` when the app could not determine it, e.g.
+            while its participant is not connected to the synchronizer.
+            Apps of earlier releases leave the field out; read that as
+            `unsupported`.
+          type: string
+          enum:
+            - "supported"
+            - "unsupported"
+            - "unknown"

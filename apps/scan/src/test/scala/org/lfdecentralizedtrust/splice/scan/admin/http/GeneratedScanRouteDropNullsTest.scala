@@ -12,7 +12,7 @@ import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
 import org.lfdecentralizedtrust.splice.http.v0.definitions.{
   DamlValueEncoding,
   EventHistoryItem,
-  FeatureSupportResponse,
+  LookupFeaturedAppRightResponse,
   UpdateHistoryRequestV2,
   UpdateHistoryResponseV2,
   UpdateHistoryTransactionV2,
@@ -122,25 +122,30 @@ class GeneratedScanRouteDropNullsTest extends AnyWordSpec with BaseTest with Sca
       }
     }
 
-    "keep null values for non-targeted response types (featureSupport)" in {
+    "keep null values for non-targeted response types (lookupFeaturedAppRight)" in {
       val handler = mock[ScanHandler[Unit]]
-      when(handler.featureSupport(any[ScanResource.FeatureSupportResponse.type])()(any[Unit]))
-        .thenReturn(
-          Future.successful(
-            ScanResource.FeatureSupportResponseOK(FeatureSupportResponse(dummy = None))
+      when(
+        handler.lookupFeaturedAppRight(
+          any[ScanResource.LookupFeaturedAppRightResponse.type]
+        )(any[String])(any[Unit])
+      ).thenReturn(
+        Future.successful(
+          ScanResource.LookupFeaturedAppRightResponseOK(
+            LookupFeaturedAppRightResponse(featuredAppRight = None)
           )
         )
+      )
 
       val route = ScanResource.routes(handler, _ => provide(()))
 
-      Get("/api/scan/v0/feature-support") ~> route ~> check {
+      Get("/api/scan/v0/featured-apps/provider") ~> route ~> check {
         status shouldBe StatusCodes.OK
         val json =
           io.circe.parser.parse(responseBodyString).valueOr(e => fail(s"Invalid JSON: $e"))
 
-        // FeatureSupportResponse has no specific marshaller,
-        // so the "dummy" field IS present as null
-        json.hcursor.downField("dummy").focus shouldBe Some(Json.Null)
+        // LookupFeaturedAppRightResponse has no specific marshaller,
+        // so the "featured_app_right" field IS present as null
+        json.hcursor.downField("featured_app_right").focus shouldBe Some(Json.Null)
       }
     }
   }
