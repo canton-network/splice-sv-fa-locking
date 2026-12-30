@@ -5,6 +5,12 @@ import utc from 'dayjs/plugin/utc';
 import { z } from 'zod';
 import type { EffectivityType } from '../../utils/types';
 import { isValidUrl } from '../../utils/validations';
+import {
+  formatOffset,
+  minOffsetFor,
+  minSwitchOverTime,
+  type KnownSwitchOverKey,
+} from '../../utils/switchOverKeys';
 import { nextScheduledSynchronizerUpgradeFormat } from '@canton-network/splice-common-frontend-utils';
 
 dayjs.extend(utc);
@@ -472,7 +478,8 @@ export const validateSwitchOverTimes = (
   entries: SwitchOverEntry[],
   allowNonFutureDated: boolean,
   effectiveDate: string | undefined,
-  current: SwitchOverEntry[] = []
+  current: SwitchOverEntry[] = [],
+  knownKeys: KnownSwitchOverKey[] | null = null
 ): string | false => {
   // Min-bound placeholders are treated as unset and excluded from validation entirely
   // (they are preserved in form state but not shown as editable rows).
@@ -497,17 +504,14 @@ export const validateSwitchOverTimes = (
     if (!t.isValid()) {
       return `Invalid time for switch-over "${key.trim()}"`;
     }
-    // Skip the ">= 1 day after effectivity" check at threshold (no effective date),
-    // when the operator has opted into non-future-dated times, or for an entry left
-    // unchanged from the current config.
-    if (
-      !allowNonFutureDated &&
-      effectiveDate &&
-      !isUnchangedSwitchOverEntry({ key, time }, current)
-    ) {
-      const minTime = dayjs(effectiveDate).add(1, 'day');
-      if (t.isBefore(minTime)) {
-        return `Switch-over "${key.trim()}" must be at least 1 day after the Effective Date`;
+    // Skip the minimum check at threshold (no effective date),
+    // when the operator has opted into non-future-dated times, for an entry left
+    // unchanged from the current config, or for a known key without a minimum.
+    if (!isUnchangedSwitchOverEntry({ key, time }, current)) {
+      const minTime = minSwitchOverTime(key, effectiveDate, allowNonFutureDated, knownKeys);
+      const minOffset = minOffsetFor(key, knownKeys);
+      if (minTime && minOffset && t.isBefore(minTime)) {
+        return `Switch-over "${key.trim()}" must be at least ${formatOffset(minOffset)} after the Effective Date`;
       }
     }
   }

@@ -713,7 +713,7 @@ class AppActivityComputationTest extends AnyWordSpec with BaseTest {
         Optional.empty(), // nextScheduledLogicalSynchronizerUpgrade
         Optional.of(
           cip104SwitchOverTime.toList
-            .map(t => SwitchOverTimes.UseCip104AmendedCalculationAfter -> t.toInstant)
+            .map(t => SwitchOverTimes.UseCip104AmendedCalculationAfter.key -> t.toInstant)
             .toMap
             .asJava
         ), // svOperationsSwitchOverTimes

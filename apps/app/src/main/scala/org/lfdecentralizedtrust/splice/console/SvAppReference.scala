@@ -329,6 +329,12 @@ class SvAppBackendReference(
     }
   }
 
+  @Help.Summary("List the switch-over keys that this SV app version reads (via admin API)")
+  def listSwitchOverKeys(): Seq[definitions.SwitchOverKeyInfo] =
+    consoleEnvironment.run {
+      httpCommand(HttpSvOperatorAppClient.ListSwitchOverKeys())
+    }
+
   @Help.Summary(
     "Archive dry-run CalculateRewardsV2 and ProcessRewardsV2 contracts for the given rounds (via admin API)"
   )

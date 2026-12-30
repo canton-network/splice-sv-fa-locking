@@ -3,6 +3,8 @@
 import { describe, it, expect } from 'vitest';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
+import duration from 'dayjs/plugin/duration';
+import type { KnownSwitchOverKey } from '../utils/switchOverKeys';
 import {
   configValueToSwitchOverMap,
   isSwitchOverField,
@@ -17,6 +19,7 @@ import {
 } from '../components/forms/formValidators';
 
 dayjs.extend(utc);
+dayjs.extend(duration);
 
 describe('validateOpsParties', () => {
   const provider = 'provider::1220aaaa';
@@ -279,5 +282,59 @@ describe('validateSynchronizerId', () => {
     [`dedicated::${'1'.repeat(69)}`, 'the fingerprint has more than 68 characters'],
   ])('rejects %j', (id, message) => {
     expect(validateSynchronizerId(id)).toContain(message);
+  });
+});
+
+describe('validateSwitchOverTimes with known keys', () => {
+  const effective = '2027-01-01T00:00';
+  const known: KnownSwitchOverKey[] = [
+    {
+      key: 'hour-min',
+      scope: 'dso_rules',
+      description: '',
+      guidance: '',
+      defaultOffset: dayjs.duration('PT1H'),
+      minOffset: dayjs.duration('PT1H'),
+    },
+    {
+      key: 'no-min',
+      scope: 'dso_rules',
+      description: '',
+      guidance: '',
+      defaultOffset: dayjs.duration('PT1H'),
+      minOffset: null,
+    },
+  ];
+  const at = (d: dayjs.Dayjs) => d.format('YYYY-MM-DDTHH:mm');
+
+  it('uses the per-key minimum', () => {
+    const ok = [{ key: 'hour-min', time: at(dayjs(effective).add(1, 'hour')) }];
+    const bad = [{ key: 'hour-min', time: at(dayjs(effective).add(59, 'minute')) }];
+    expect(validateSwitchOverTimes(ok, false, effective, [], known)).toBe(false);
+    expect(validateSwitchOverTimes(bad, false, effective, [], known)).toBe(
+      'Switch-over "hour-min" must be at least 1 hour after the Effective Date'
+    );
+  });
+
+  it('accepts a past time for a key without minimum', () => {
+    const past = [{ key: 'no-min', time: at(dayjs(effective).subtract(1, 'day')) }];
+    expect(validateSwitchOverTimes(past, false, effective, [], known)).toBe(false);
+  });
+
+  it('keeps 1 day for unknown keys and unavailable key lists', () => {
+    const entries = [{ key: 'other', time: at(dayjs(effective).add(1, 'hour')) }];
+    const msg = 'Switch-over "other" must be at least 1 day after the Effective Date';
+    expect(validateSwitchOverTimes(entries, false, effective, [], known)).toBe(msg);
+    expect(validateSwitchOverTimes(entries, false, effective, [], null)).toBe(msg);
+  });
+
+  it('the checkbox overrides per-key minimums', () => {
+    const entries = [{ key: 'hour-min', time: at(dayjs(effective).subtract(1, 'day')) }];
+    expect(validateSwitchOverTimes(entries, true, effective, [], known)).toBe(false);
+  });
+
+  it('an unknown key with a valid time gives no error', () => {
+    const entries = [{ key: 'other', time: at(dayjs(effective).add(2, 'day')) }];
+    expect(validateSwitchOverTimes(entries, false, effective, [], known)).toBe(false);
   });
 });

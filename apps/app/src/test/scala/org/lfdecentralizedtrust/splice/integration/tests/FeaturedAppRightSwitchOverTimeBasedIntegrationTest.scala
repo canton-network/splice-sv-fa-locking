@@ -87,7 +87,7 @@ class FeaturedAppRightSwitchOverTimeBasedIntegrationTest
             .svOperationsSwitchOverTimes
             .toScala
             .map(_.asScala.toMap) shouldBe Some(
-            Map(SwitchOverTimes.NoFeaturedAppChoiceContext -> switchOverTime.toInstant)
+            Map(SwitchOverTimes.NoFeaturedAppChoiceContext.key -> switchOverTime.toInstant)
           ),
       )
 

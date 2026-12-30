@@ -91,6 +91,9 @@ export const ConfigValuesChanges: React.FC<ConfigValuesChangesProps> = props => 
                     <PartyId partyId={`${change.currentValue}`} id="config-change-current-value" />
                   ) : isSwitchOverField(change.fieldName) ? (
                     <SwitchOverTimesValue
+                      scope={
+                        change.fieldName === 'amuletSwitchOverTimes' ? 'amulet_rules' : 'dso_rules'
+                      }
                       value={change.currentValue}
                       data-testid="config-change-current-value"
                     />
@@ -126,6 +129,9 @@ export const ConfigValuesChanges: React.FC<ConfigValuesChangesProps> = props => 
                 <PartyId partyId={`${change.newValue}`} id="config-change-new-value" />
               ) : isSwitchOverField(change.fieldName) ? (
                 <SwitchOverTimesValue
+                  scope={
+                    change.fieldName === 'amuletSwitchOverTimes' ? 'amulet_rules' : 'dso_rules'
+                  }
                   value={change.newValue}
                   data-testid="config-change-new-value"
                 />

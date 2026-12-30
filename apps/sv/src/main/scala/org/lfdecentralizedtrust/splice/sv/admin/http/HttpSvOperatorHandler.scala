@@ -44,7 +44,14 @@ import org.lfdecentralizedtrust.splice.sv.store.{SvDsoStore, SvSvStore}
 import org.lfdecentralizedtrust.splice.sv.util.SvUtil.generateRandomOnboardingSecret
 import org.lfdecentralizedtrust.splice.sv.util.Secrets
 import org.lfdecentralizedtrust.splice.sv.{LocalSynchronizerNode, SvApp}
-import org.lfdecentralizedtrust.splice.util.{Codec, Contract, DsoInfo, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{
+  Codec,
+  Contract,
+  DsoInfo,
+  SwitchOverScope,
+  SwitchOverTimes,
+  TemplateJsonDecoder,
+}
 
 import java.util.Optional
 import scala.concurrent.{blocking, ExecutionContextExecutor, Future}
@@ -518,6 +525,34 @@ class HttpSvOperatorHandler(
     withSpan(s"$workflowId.getMediatorNodeStatus") { _ => _ =>
       withMediatorConnection(
         _.getStatus.map(SpliceStatus.toHttpNodeStatus(_))
+      )
+    }
+  }
+
+  override def listSwitchOverKeys(
+      respond: r0.ListSwitchOverKeysResponse.type
+  )()(extracted: ActAsKnownUserRequest): Future[r0.ListSwitchOverKeysResponse] = {
+    implicit val ActAsKnownUserRequest(traceContext) = extracted
+    withSpan(s"$workflowId.listSwitchOverKeys") { _ => _ =>
+      Future.successful(
+        r0.ListSwitchOverKeysResponse.OK(
+          definitions.ListSwitchOverKeysResponse(
+            SwitchOverTimes.allKeys.map { k =>
+              definitions.SwitchOverKeyInfo(
+                key = k.key,
+                scope = k.scope match {
+                  case SwitchOverScope.DsoRules => definitions.SwitchOverKeyInfo.Scope.DsoRules
+                  case SwitchOverScope.AmuletRules =>
+                    definitions.SwitchOverKeyInfo.Scope.AmuletRules
+                },
+                description = k.description,
+                guidance = k.guidance,
+                defaultOffset = k.defaultOffset.asJava.toString,
+                minOffset = k.minOffset.map(_.asJava.toString),
+              )
+            }.toVector
+          )
+        )
       )
     }
   }

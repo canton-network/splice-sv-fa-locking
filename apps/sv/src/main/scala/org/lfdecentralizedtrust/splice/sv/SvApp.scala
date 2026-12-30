@@ -42,7 +42,12 @@ import org.lfdecentralizedtrust.splice.automation.{AutomationService, DomainTime
 import org.lfdecentralizedtrust.splice.codegen.java.da.time.types.RelTime
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.*
-import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.ARC_DsoRules
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.actionrequiringconfirmation.{
+  ARC_AmuletRules,
+  ARC_DsoRules,
+}
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.amuletrules_actionrequiringconfirmation.CRARC_SetConfig
+import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_SetConfig
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_RegisterSynchronizer
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.dsorules_actionrequiringconfirmation.SRARC_CreateUnclaimedRewardsBurnInstruction
 import org.lfdecentralizedtrust.splice.config.SharedSpliceAppParameters
@@ -86,13 +91,20 @@ import org.lfdecentralizedtrust.splice.sv.util.{
   SvOnboardingToken,
   ValidatorOnboardingSecret,
 }
-import org.lfdecentralizedtrust.splice.util.{Contract, HasHealth, TemplateJsonDecoder}
+import org.lfdecentralizedtrust.splice.util.{
+  Contract,
+  HasHealth,
+  SwitchOverScope,
+  SwitchOverTimes,
+  TemplateJsonDecoder,
+}
 
 import java.time.Instant
 import java.util.Optional
 import scala.concurrent.{ExecutionContext, ExecutionContextExecutor, Future}
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
+import scala.util.control.NonFatal
 
 class SvApp(
     override val name: InstanceName,
@@ -710,6 +722,67 @@ class SvApp(
 }
 
 object SvApp {
+  private def switchOverMap(
+      times: java.util.Optional[java.util.Map[String, Instant]]
+  ): Map[String, Instant] =
+    times.toScala.fold(Map.empty[String, Instant])(_.asScala.toMap)
+
+  /** Logs a WARN for each switch-over key that a `SetConfig` action adds or changes and that
+    * `SwitchOverTimes` does not know. It never rejects the action.
+    */
+  private def warnOnUnknownSwitchOverKeys(
+      action: ActionRequiringConfirmation,
+      store: SvDsoStore,
+      logger: TracedLogger,
+  )(implicit ec: ExecutionContext, tc: TraceContext): Future[Unit] = {
+    val changes: Future[Option[(SwitchOverScope, Map[String, Instant], Map[String, Instant])]] =
+      action match {
+        case arc: ARC_DsoRules =>
+          arc.dsoAction match {
+            case set: SRARC_SetConfig =>
+              val value = set.dsoRules_SetConfigValue
+              val baseF = value.baseConfig.toScala match {
+                case Some(base) => Future.successful(base)
+                case None => store.getDsoRules().map(_.payload.config)
+              }
+              baseF.map(base =>
+                Some(
+                  (
+                    SwitchOverScope.DsoRules,
+                    switchOverMap(base.svOperationsSwitchOverTimes),
+                    switchOverMap(value.newConfig.svOperationsSwitchOverTimes),
+                  )
+                )
+              )
+            case _ => Future.successful(None)
+          }
+        case arc: ARC_AmuletRules =>
+          arc.amuletRulesAction match {
+            case set: CRARC_SetConfig =>
+              val value = set.amuletRules_SetConfigValue
+              Future.successful(
+                Some(
+                  (
+                    SwitchOverScope.AmuletRules,
+                    switchOverMap(value.baseConfig.amuletSwitchOverTimes),
+                    switchOverMap(value.newConfig.amuletSwitchOverTimes),
+                  )
+                )
+              )
+            case _ => Future.successful(None)
+          }
+        case _ => Future.successful(None)
+      }
+    changes.map(_.foreach { case (scope, current, proposed) =>
+      SwitchOverTimes.unknownChangedKeys(scope, current, proposed).foreach { case (key, time) =>
+        logger.warn(
+          s"Vote request proposes unknown $scope switch-over key \"$key\" at $time; " +
+            "no code reads this key, so it has no effect unless this is intended."
+        )
+      }
+    })
+  }
+
   case class State(
       participantAdminConnection: ParticipantAdminConnection,
       localSynchronizerNodes: LocalSynchronizerNodes[LocalSynchronizerNode],
@@ -915,53 +988,63 @@ object SvApp {
       .flatMap {
         case Left(err) => Future.successful(Left(err))
         case Right(()) =>
-          dsoStoreWithIngestion.store
-            .lookupVoteRequestByThisSvAndActionWithOffset(decodedAction)
-            .flatMap {
-              case QueryResult(_, Some(vote)) =>
-                Future.successful(
-                  Left(s"This vote request has already been created ${vote.contractId}.")
-                )
-              case QueryResult(offset, None) =>
-                for {
-                  res <- retryProvider.retryForClientCalls(
-                    "createVoteRequest",
-                    "createVoteRequest",
-                    for {
-                      dsoRules <- dsoStoreWithIngestion.store.getDsoRules()
-                      reason = new Reason(reasonUrl, reasonDescription)
-                      request = new DsoRules_RequestVote(
-                        requester,
-                        decodedAction,
-                        reason,
-                        java.util.Optional.of(decodedExpiration),
-                        effectiveTime,
-                      )
-                      cmd = dsoRules.exercise(_.exerciseDsoRules_RequestVote(request))
-                      res <- dsoStoreWithIngestion
-                        .connection(SpliceLedgerConnectionPriority.Low)
-                        .submit(
-                          actAs = Seq(dsoStoreWithIngestion.store.key.svParty),
-                          readAs = Seq(dsoStoreWithIngestion.store.key.dsoParty),
-                          cmd,
-                        )
-                        .withDedup(
-                          commandId = SpliceLedgerConnection.CommandId(
-                            "org.lfdecentralizedtrust.splice.sv.requestVote",
-                            Seq(
-                              dsoStoreWithIngestion.store.key.dsoParty,
-                              dsoStoreWithIngestion.store.key.svParty,
-                            ),
-                            action.toString,
-                          ),
-                          deduplicationOffset = offset,
-                        )
-                        .yieldResult()
-                    } yield res,
-                    logger,
-                  )
-                } yield Right(res.exerciseResult.voteRequest)
+          Future.unit
+            .flatMap(_ =>
+              warnOnUnknownSwitchOverKeys(decodedAction, dsoStoreWithIngestion.store, logger)
+            )
+            .recover { case NonFatal(e) =>
+              // The unknown-key check is advisory and must never reject a vote request.
+              logger.info("Could not check the vote request for unknown switch-over keys", e)
             }
+            .flatMap(_ =>
+              dsoStoreWithIngestion.store
+                .lookupVoteRequestByThisSvAndActionWithOffset(decodedAction)
+                .flatMap {
+                  case QueryResult(_, Some(vote)) =>
+                    Future.successful(
+                      Left(s"This vote request has already been created ${vote.contractId}.")
+                    )
+                  case QueryResult(offset, None) =>
+                    for {
+                      res <- retryProvider.retryForClientCalls(
+                        "createVoteRequest",
+                        "createVoteRequest",
+                        for {
+                          dsoRules <- dsoStoreWithIngestion.store.getDsoRules()
+                          reason = new Reason(reasonUrl, reasonDescription)
+                          request = new DsoRules_RequestVote(
+                            requester,
+                            decodedAction,
+                            reason,
+                            java.util.Optional.of(decodedExpiration),
+                            effectiveTime,
+                          )
+                          cmd = dsoRules.exercise(_.exerciseDsoRules_RequestVote(request))
+                          res <- dsoStoreWithIngestion
+                            .connection(SpliceLedgerConnectionPriority.Low)
+                            .submit(
+                              actAs = Seq(dsoStoreWithIngestion.store.key.svParty),
+                              readAs = Seq(dsoStoreWithIngestion.store.key.dsoParty),
+                              cmd,
+                            )
+                            .withDedup(
+                              commandId = SpliceLedgerConnection.CommandId(
+                                "org.lfdecentralizedtrust.splice.sv.requestVote",
+                                Seq(
+                                  dsoStoreWithIngestion.store.key.dsoParty,
+                                  dsoStoreWithIngestion.store.key.svParty,
+                                ),
+                                action.toString,
+                              ),
+                              deduplicationOffset = offset,
+                            )
+                            .yieldResult()
+                        } yield res,
+                        logger,
+                      )
+                    } yield Right(res.exerciseResult.voteRequest)
+                }
+            )
       }
   }
 

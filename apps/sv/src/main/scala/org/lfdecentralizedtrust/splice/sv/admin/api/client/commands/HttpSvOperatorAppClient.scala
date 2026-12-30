@@ -433,6 +433,25 @@ object HttpSvOperatorAppClient {
     }
   }
 
+  case class ListSwitchOverKeys()
+      extends BaseCommand[http.ListSwitchOverKeysResponse, Seq[definitions.SwitchOverKeyInfo]] {
+
+    override def submitRequest(
+        client: Client,
+        headers: List[HttpHeader],
+    ): EitherT[Future, Either[Throwable, HttpResponse], http.ListSwitchOverKeysResponse] =
+      client.listSwitchOverKeys(headers = headers)
+
+    override def handleOk()(implicit
+        decoder: TemplateJsonDecoder
+    ): PartialFunction[
+      http.ListSwitchOverKeysResponse,
+      Either[String, Seq[definitions.SwitchOverKeyInfo]],
+    ] = { case http.ListSwitchOverKeysResponse.OK(response) =>
+      Right(response.keys.toSeq)
+    }
+  }
+
   case class ArchiveDryRunRewardAccountingContracts(rounds: Seq[Long])
       extends BaseCommand[http.ArchiveDryRunRewardAccountingContractsResponse, Unit] {
 

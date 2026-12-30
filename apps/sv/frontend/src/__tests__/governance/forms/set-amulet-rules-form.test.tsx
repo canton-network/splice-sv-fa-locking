@@ -464,3 +464,22 @@ describe('Set Amulet Config Rules Form', () => {
     });
   });
 });
+
+test('switch-over key list has no known amulet keys and free text works', async () => {
+  const user = userEvent.setup();
+  render(
+    <Wrapper>
+      <SetAmuletConfigRulesForm />
+    </Wrapper>
+  );
+  await user.click(screen.getByTestId('switchover-add'));
+  const input = screen.getByTestId('switchover-key-0');
+  // The warning only shows once the key list is loaded (known keys non-null).
+  await user.type(input, 'amulet-v2');
+  expect(await screen.findByTestId('switchover-key-warning-0')).toBeInTheDocument();
+  // With the list loaded, reopen it: no dso_rules key may be offered for the amulet scope.
+  await user.clear(input);
+  await user.click(input);
+  expect(screen.queryByText(/Description of /)).not.toBeInTheDocument();
+  expect(screen.queryByText('cip-104/use-amended-calculation-after')).not.toBeInTheDocument();
+});

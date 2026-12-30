@@ -241,7 +241,10 @@ export const PendingConfigDisplay: React.FC<PendingConfigDisplayProps> = ({ pend
         Pending Configuration:{' '}
         {isSwitchOverField(fieldName) ? (
           <Box component="span" sx={{ display: 'inline-block', verticalAlign: 'top' }}>
-            <SwitchOverTimesValue value={pendingValue} />
+            <SwitchOverTimesValue
+              value={pendingValue}
+              scope={fieldName === 'amuletSwitchOverTimes' ? 'amulet_rules' : 'dso_rules'}
+            />
           </Box>
         ) : (
           <Box

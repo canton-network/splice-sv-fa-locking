@@ -1101,3 +1101,106 @@ describe('Values unchanged from the current config', () => {
     expect(screen.queryByTestId('switchover-error')).not.toBeInTheDocument();
   });
 });
+
+describe('switch-over key combo box', () => {
+  const knownKey = 'cip-104/use-amended-calculation-after';
+
+  // The key list loads asynchronously (and only once the access token is set), and a list that is
+  // opened before then stays empty. So retry opening it until the option shows up.
+  const pickKnownKey = async (
+    user: ReturnType<typeof userEvent.setup>,
+    row: number,
+    description = `Description of ${knownKey}`
+  ) => {
+    const input = screen.getByTestId(`switchover-key-${row}`);
+    await waitFor(
+      async () => {
+        await user.clear(input);
+        await user.type(input, 'cip-104');
+        expect(screen.getByText(description)).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
+    await user.click(screen.getByText(description));
+  };
+
+  const renderForm = () =>
+    render(
+      <Wrapper>
+        <SetDsoConfigRulesForm />
+      </Wrapper>
+    );
+
+  test('lists known keys and shows description and guidance after a pick', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByTestId('switchover-add'));
+    await pickKnownKey(user, 0);
+    expect(screen.getByTestId('switchover-key-description-0')).toHaveTextContent(
+      `Description of ${knownKey}`
+    );
+    expect(screen.getByTestId('switchover-key-description-0')).toHaveTextContent(
+      `Guidance for ${knownKey}`
+    );
+  });
+
+  test('a pick sets the default time', async () => {
+    server.use(
+      http.get(`${svUrl}/v0/admin/sv/switch-over-keys`, () =>
+        HttpResponse.json({
+          keys: [
+            {
+              key: knownKey,
+              scope: 'dso_rules',
+              description: `48h description of ${knownKey}`,
+              guidance: `Guidance for ${knownKey}`,
+              default_offset: 'PT48H',
+              min_offset: 'PT24H',
+            },
+          ],
+        })
+      )
+    );
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByTestId('switchover-add'));
+    const effective = (
+      screen.getByTestId('set-dso-config-rules-effective-date-field') as HTMLInputElement
+    ).value;
+    await pickKnownKey(user, 0, `48h description of ${knownKey}`);
+    const expected = dayjs(effective).add(48, 'hour').format(dateTimeFormatISO);
+    await waitFor(() =>
+      expect((screen.getByTestId('switchover-time-0-field') as HTMLInputElement).value).toBe(
+        expected
+      )
+    );
+  });
+
+  test('an unknown key shows a warning and does not block submission', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.click(screen.getByTestId('switchover-add'));
+    await user.type(screen.getByTestId('switchover-key-0'), 'amulet-v2');
+    expect(await screen.findByTestId('switchover-key-warning-0')).toHaveTextContent(
+      'Unknown switch-over key'
+    );
+    await waitFor(() => expect(screen.queryByTestId('switchover-error')).not.toBeInTheDocument());
+    await user.type(screen.getByTestId('set-dso-config-rules-summary'), 'Summary of the proposal');
+    await user.type(screen.getByTestId('set-dso-config-rules-url'), 'https://example.com');
+    await waitFor(() => expect(screen.getByTestId('submit-button')).not.toBeDisabled());
+  });
+
+  test('falls back to free text when the key list fails to load', async () => {
+    server.use(
+      http.get(`${svUrl}/v0/admin/sv/switch-over-keys`, () =>
+        HttpResponse.json({ error: 'boom' }, { status: 500 })
+      )
+    );
+    const user = userEvent.setup();
+    renderForm();
+    expect(await screen.findByTestId('switchover-keys-unavailable')).toBeInTheDocument();
+    await user.click(screen.getByTestId('switchover-add'));
+    await user.type(screen.getByTestId('switchover-key-0'), 'amulet-v2');
+    expect(screen.queryByTestId('switchover-key-warning-0')).not.toBeInTheDocument();
+  });
+});
