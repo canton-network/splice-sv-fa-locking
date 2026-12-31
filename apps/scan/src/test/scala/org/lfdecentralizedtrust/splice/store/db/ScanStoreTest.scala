@@ -688,7 +688,7 @@ abstract class ScanStoreTest
     def transferFactoryRequestV1(
         sender: PartyId,
         amount: BigDecimal,
-        memo: String,
+        optMemo: Option[String],
         receiver: PartyId = GovernanceLockUtil.lockManagerParty,
     ) = {
       val choiceArgs = new splice.api.token.transferinstructionv1.TransferFactory_Transfer(
@@ -702,7 +702,7 @@ abstract class ScanStoreTest
           time(2).toInstant,
           Collections.emptyList(),
           new splice.api.token.metadatav1.Metadata(
-            Map(TokenStandardMetadata.reasonMetaKey -> memo).asJava
+            optMemo.toList.map(TokenStandardMetadata.reasonMetaKey -> _).toMap.asJava
           ),
         ),
         new splice.api.token.metadatav1.ExtraArgs(
@@ -745,7 +745,7 @@ abstract class ScanStoreTest
           handler = mkTransferInstructionHandler(store)
           result <- handler
             .getTransferFactory(v1.Resource.GetTransferFactoryResponse)(
-              transferFactoryRequestV1(owner, BigDecimal(5), memo)
+              transferFactoryRequestV1(owner, BigDecimal(5), Some(memo))
             )(traceContext)
             .transform(Success(_))
         } yield (result, rules, locked)
@@ -794,7 +794,7 @@ abstract class ScanStoreTest
             .toList
         )
 
-      def transferFactoryRequestV2(memo: String) = {
+      def transferFactoryRequestV2(optMemo: Option[String]) = {
         def account(party: PartyId) =
           new splice.api.token.holdingv2.Account(
             Optional.of(party.toProtoPrimitive),
@@ -815,7 +815,7 @@ abstract class ScanStoreTest
               time(2).toInstant,
               Collections.emptyList(),
               new splice.api.token.metadatav1.Metadata(
-                Map(TokenStandardMetadata.reasonMetaKey -> memo).asJava
+                optMemo.toList.map(TokenStandardMetadata.reasonMetaKey -> _).toMap.asJava
               ),
             ),
             List(owner.toProtoPrimitive).asJava,
@@ -903,7 +903,7 @@ abstract class ScanStoreTest
 
       def getFactoryContext(
           handler: HttpTokenStandardTransferInstructionHandler,
-          memo: String = topUpMemo(),
+          optMemo: Option[String] = Some(topUpMemo()),
           receiver: PartyId = GovernanceLockUtil.lockManagerParty,
           useV2: Boolean = false,
       ): Future[Try[FactoryContext]] =
@@ -911,7 +911,7 @@ abstract class ScanStoreTest
           if (useV2)
             handler
               .getTransferFactory(v2.Resource.GetTransferFactoryResponse)(
-                transferFactoryRequestV2(memo)
+                transferFactoryRequestV2(optMemo)
               )(traceContext)
               .map {
                 case v2.Resource.GetTransferFactoryResponseOK(factory) =>
@@ -924,7 +924,7 @@ abstract class ScanStoreTest
           else
             handler
               .getTransferFactory(v1.Resource.GetTransferFactoryResponse)(
-                transferFactoryRequestV1(owner, BigDecimal(0), memo, receiver)
+                transferFactoryRequestV1(owner, BigDecimal(0), optMemo, receiver)
               )(traceContext)
               .map {
                 case v1.Resource.GetTransferFactoryResponseOK(factory) =>
@@ -1103,6 +1103,22 @@ abstract class ScanStoreTest
         }
       }
 
+      "fail if the memo is missing" in {
+        for {
+          handler <- mkTopUpHandler(
+            issuingRounds = Seq.empty,
+            coupons = Seq.empty,
+            mockPackageVersionSupport(supported = true),
+          )
+          result <- getFactoryContext(handler, optMemo = None)
+        } yield inside(result) { case Failure(e: StatusRuntimeException) =>
+          e.getStatus.getCode shouldBe Status.Code.INVALID_ARGUMENT
+          e.getStatus.getDescription should include(
+            "must have a governance lock memo in splice.lfdecentralizedtrust.org/reason"
+          )
+        }
+      }
+
       "fail if the memo can't be parsed" in {
         for {
           handler <- mkTopUpHandler(
@@ -1110,7 +1126,7 @@ abstract class ScanStoreTest
             coupons = Seq.empty,
             mockPackageVersionSupport(supported = true),
           )
-          result <- getFactoryContext(handler, memo = "not a lock request")
+          result <- getFactoryContext(handler, Some("not a lock request"))
         } yield inside(result) { case Failure(e: StatusRuntimeException) =>
           e.getStatus.getCode shouldBe Status.Code.INVALID_ARGUMENT
           e.getStatus.getDescription should include(
@@ -1134,7 +1150,7 @@ abstract class ScanStoreTest
             versionSupport,
           )
           _ <- MonadUtil.sequentialTraverse(otherRequests) { case (request, memo, receiver) =>
-            getFactoryContext(handler, memo, receiver).map { result =>
+            getFactoryContext(handler, Some(memo), receiver).map { result =>
               clue(request) {
                 val lists = result.success.value.contractIdLists
                 lists.get("sv-reward-coupons") shouldBe None

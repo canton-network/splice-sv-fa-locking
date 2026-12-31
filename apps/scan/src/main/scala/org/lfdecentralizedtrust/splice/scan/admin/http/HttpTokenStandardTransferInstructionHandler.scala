@@ -367,14 +367,29 @@ class HttpTokenStandardTransferInstructionHandler(
             PartyId.tryFromProtoPrimitive(preapproval.payload.provider)
           )
       }
-      lockedAmulets <- Option
-        .when(receiver == GovernanceLockUtil.lockManagerParty)(())
-        .flatMap(_ =>
+      optGovernanceLockMemo <-
+        if (receiver == GovernanceLockUtil.lockManagerParty)
+          meta.values.asScala.get(TokenStandardMetadata.reasonMetaKey) match {
+            case Some(memo) => Future.successful(Some(memo))
+            case None =>
+              Future.failed(
+                io.grpc.Status.INVALID_ARGUMENT
+                  .withDescription(
+                    s"A transfer to the lock manager " +
+                      s"${receiver.toProtoPrimitive} must have a governance " +
+                      s"lock memo in ${TokenStandardMetadata.reasonMetaKey}"
+                  )
+                  .asRuntimeException()
+              )
+          }
+        else Future.successful(None)
+      lockedAmulets <- optGovernanceLockMemo
+        .flatMap(memo =>
           GovernanceLockUtil.Memo
             .parseTarget(
               dso,
               sender,
-              meta.values.getOrDefault(TokenStandardMetadata.reasonMetaKey, ""),
+              memo,
             )
             .toOption
             .flatten
@@ -395,12 +410,11 @@ class HttpTokenStandardTransferInstructionHandler(
             .map(_._2)
         )
         .getOrElse(Future.successful(Seq.empty))
-      isSvRewardCouponTopUp <-
-        if (receiver == GovernanceLockUtil.lockManagerParty)
+      isSvRewardCouponTopUp <- optGovernanceLockMemo match {
+        case None => Future.successful(false)
+        case Some(memo) =>
           GovernanceLockUtil.Memo
-            .isSvRewardCouponTopUp(
-              meta.values.getOrDefault(TokenStandardMetadata.reasonMetaKey, "")
-            )
+            .isSvRewardCouponTopUp(memo)
             .fold(
               error =>
                 Future.failed(
@@ -410,7 +424,7 @@ class HttpTokenStandardTransferInstructionHandler(
                 ),
               Future.successful(_),
             )
-        else Future.successful(false)
+      }
       optSvRewardCouponTopUp <-
         if (isSvRewardCouponTopUp)
           getSvRewardCouponTopUp(dso, sender, openRound).map(Some(_))
