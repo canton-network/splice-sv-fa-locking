@@ -19,7 +19,7 @@ import com.digitalasset.canton.logging.NamedLoggerFactory
 import com.digitalasset.canton.resource.DbStorage
 import com.digitalasset.canton.resource.DbStorage.Implicits.BuilderChain.toSQLActionBuilderChain
 import com.digitalasset.canton.topology.{ParticipantId, PartyId, SynchronizerId}
-import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.FeaturedAppRight
+import org.lfdecentralizedtrust.splice.codegen.java.splice.amulet.{FeaturedAppRight, SvRewardCoupon}
 import org.lfdecentralizedtrust.splice.codegen.java.splice.amuletrules.{
   AmuletRules,
   TransferPreapproval,
@@ -504,6 +504,40 @@ class DbScanStore private (
         contractWithStateFromRow(GovernanceLock.COMPANION)(_)
       )
     }
+
+  override def listSvRewardCouponsByBeneficiary(
+      beneficiary: PartyId,
+      rounds: Seq[Long],
+      limit: Limit,
+  )(implicit
+      tc: TraceContext
+  ): Future[Seq[ContractWithState[SvRewardCoupon.ContractId, SvRewardCoupon]]] =
+    if (rounds.isEmpty) Future.successful(Seq.empty)
+    else
+      waitUntilAcsIngested {
+        for {
+          rows <- storage.query(
+            selectFromAcsTableWithState(
+              ScanTables.acsTableName,
+              acsStoreId,
+              domainMigrationId,
+              SvRewardCoupon.COMPANION,
+              // indexed by scan_acs_store_sid_mid_srcb_r
+              additionalWhere = sql"""
+                and sv_reward_coupon_beneficiary = $beneficiary
+                and round = any($rounds)
+              """,
+              orderLimit = sql"""
+                order by round, contract_id
+                limit ${sqlLimit(limit)}
+              """,
+            ),
+            "listSvRewardCouponsByBeneficiary",
+          )
+        } yield applyLimit("listSvRewardCouponsByBeneficiary", limit, rows).map(
+          contractWithStateFromRow(SvRewardCoupon.COMPANION)(_)
+        )
+      }
 
   override def lookupDedicatedSynchronizer(
       synchronizerId: SynchronizerId

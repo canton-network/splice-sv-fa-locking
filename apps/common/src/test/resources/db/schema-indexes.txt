@@ -165,6 +165,7 @@ scan_acs_store
   scan_acs_store_sid_mid_pn_tid_v (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, validator text) where validator IS NOT NULL
   scan_acs_store_sid_mid_pn_tid_val (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, validator text, event_number bigint) where validator IS NOT NULL
   scan_acs_store_sid_mid_pn_tid_vlrc (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, validator_license_rounds_collected bigint) where validator_license_rounds_collected IS NOT NULL
+  scan_acs_store_sid_mid_srcb_r (store_id integer, migration_id bigint, sv_reward_coupon_beneficiary text, round bigint) where sv_reward_coupon_beneficiary IS NOT NULL
   scan_acs_store_sid_mid_tid_tpr (store_id integer, migration_id bigint, transfer_preapproval_receiver text, transfer_preapproval_valid_from bigint) where transfer_preapproval_receiver IS NOT NULL
   unique scan_acs_store_store_id_migration_id_contract_id_idx (store_id integer, migration_id bigint, contract_id text)
   scan_acs_store_wallet_party_idx (store_id integer, migration_id bigint, package_name text, template_id_qualified_name text, wallet_party text) where wallet_party IS NOT NULL

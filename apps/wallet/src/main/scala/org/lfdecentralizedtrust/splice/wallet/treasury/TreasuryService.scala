@@ -1202,6 +1202,9 @@ class TreasuryService(
     } yield (validatorLivenessActivityRecordsAmuletQuantity, validatorActivityRecordsInputs)
   }
 
+  // TODO(canton-network/splice-sv-fa-locking#314): honour the validator's
+  //  `skip-minting` config, so coupons are left for an SV lock top-up
+  //  instead of being minted here.
   private def getSvRewardCouponsAndQuantity(
       maxNumInputs: Int,
       issuingRoundsMap: Map[Round, IssuingMiningRound],

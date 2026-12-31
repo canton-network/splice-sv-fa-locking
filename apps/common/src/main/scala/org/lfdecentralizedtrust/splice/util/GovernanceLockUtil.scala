@@ -3,6 +3,7 @@
 package org.lfdecentralizedtrust.splice.util
 
 import cats.syntax.either.*
+import cats.syntax.foldable.*
 import cats.syntax.show.*
 import cats.syntax.traverse.*
 import com.digitalasset.canton.topology.PartyId
@@ -191,10 +192,7 @@ object GovernanceLockUtil {
   def governanceLockTypeAndSubject(lock: gl.GovernanceLock): (StoreTypeAndKind, String) =
     specificationTypeAndSubject(lock.specification)
 
-  /** Basic parsers for governance lock memos, mirroring the memo parsers defined in
-    * `Splice.GovernanceLock.Request`. These parsers do no validation beyond what is needed to
-    * decode the memo fields.
-    */
+  /** Parsers for governance lock memos. See [[Memo.parseFields]]. */
   object Memo {
     type Fields = Map[String, String]
 
@@ -216,22 +214,43 @@ object GovernanceLockUtil {
     val unlockControllersKey = "unlock-controllers"
     val substitutionControllersKey = "substitution-controllers"
     val vestingControllersKey = "vesting-controllers"
+    val svRewardCouponPercentageKey = "sv-reward-coupon-percentage"
 
     def encodeFields(fields: Fields): String =
       memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
 
+    /** Parses the `key=value` fields of a memo. May reject a memo that the
+      * ledger accepts, but must not accept one that the ledger rejects.
+      *
+      * TODO(canton-network/splice-sv-fa-locking#332): test this against the
+      *   ledger's parser, and fix the known disparities.
+      */
     def parseFields(memo: String): Either[String, Fields] =
-      memo
-        .stripPrefix(memoPrefix)
-        .split('&')
-        .toList
-        .traverse(field =>
-          field.split('=') match {
-            case Array(k, v) => Right((k, v))
-            case _ => Left(s"Expected `key=value`, got: $field")
-          }
+      for {
+        params <- Either.cond(
+          memo.startsWith(memoPrefix),
+          memo.stripPrefix(memoPrefix),
+          s"Memo must start with $memoPrefix, got: '$memo'",
         )
-        .map(_.toMap)
+        keyValues <- params
+          // `-1` keeps a trailing empty field, which the ledger rejects
+          .split("&", -1)
+          .toList
+          .traverse(field =>
+            // `-1` keeps an empty value
+            field.split("=", -1) match {
+              case Array(k, v) => Right((k, v))
+              case _ => Left(s"Expected `key=value`, got: $field")
+            }
+          )
+        fields <- keyValues.foldLeftM(Map.empty: Fields) { case (fields, (k, v)) =>
+          Either.cond(
+            !fields.contains(k),
+            fields + (k -> v),
+            s"Duplicate key in memo: $k",
+          )
+        }
+      } yield fields
 
     private def parseRequiredField[A](fields: Fields, key: String)(
         parse: String => Either[String, A]
@@ -412,5 +431,36 @@ object GovernanceLockUtil {
           case request => Left(s"Unknown request type: '$request'")
         }
       } yield result
+
+    private def parseSvRewardCouponPercentage(
+        fields: Fields
+    ): Either[String, BigDecimal] =
+      parseRequiredField(fields, svRewardCouponPercentageKey)(s =>
+        Codec
+          .decode(Codec.BigDecimal)(s)
+          .filterOrElse(
+            percentage => percentage > 0 && percentage <= 1,
+            s"Must be greater than 0.0 and at most 1.0, got: $s",
+          )
+          .leftMap(error => s"Error in memo key '$svRewardCouponPercentageKey': $error")
+      )
+
+    /** Whether the memo requests an SV lock `create-lock` funded by the
+      * sender's SV reward coupons, which needs the coupons and their issuing
+      * rounds in the choice context. The ledger rejects the key in a
+      * `create-lock` of another lock kind.
+      *
+      * Returns an error if the fields of the memo, or the percentage of
+      * such a request, can't be parsed.
+      */
+    def isSvRewardCouponTopUp(memo: String): Either[String, Boolean] =
+      parseFields(memo).flatMap(fields =>
+        if (
+          fields.get(requestKey).contains(createLockRequest) &&
+          fields.get(lockKindKey).contains(LockKind.SuperValidator.kind) &&
+          fields.contains(svRewardCouponPercentageKey)
+        ) parseSvRewardCouponPercentage(fields).map(_ => true)
+        else Right(false)
+      )
   }
 }

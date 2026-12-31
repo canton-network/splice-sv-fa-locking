@@ -5,6 +5,7 @@ module Splice.Scripts.UnitTests.GovernanceLockParsers where
 
 import DA.Assert
 import DA.Date (Month(..), date)
+import DA.Foldable (forA_)
 import DA.NonEmpty qualified as NonEmpty
 import DA.Optional
 import DA.Text qualified as Text
@@ -224,6 +225,22 @@ test_governanceLockRequestTSv1Parser = do
     _ -> fail "Expected GLR_CreateGovernanceLock"
   expectRequestErrors [errorInMemoKeyMessage svRewardCouponPercentageMemoKey "Invalid Decimal: 'half'"] $
     run lockManagerParty (request "create-lock" :: (svRewardCouponPercentageMemoKey, "half") :: svLock)
+  expectRequest
+    (run lockManagerParty $
+      request "create-lock"
+        :: (svRewardCouponPercentageMemoKey, "1.0")
+        :: svLock) \case
+    GLR_CreateGovernanceLock _ svRewardCouponPercentage ->
+      svRewardCouponPercentage === Some 1.0
+    _ -> fail "Expected GLR_CreateGovernanceLock"
+  forA_ ["-0.1", "0.0", "1.1"] \percentage ->
+    expectRequestErrors
+      [errorInMemoKeyMessage svRewardCouponPercentageMemoKey $
+        "Must be greater than 0.0 and at most 1.0, got: " <> percentage] $
+      run lockManagerParty $
+        request "create-lock"
+          :: (svRewardCouponPercentageMemoKey, percentage)
+          :: svLock
   expectRequestErrors [errorInMemoKeyMessage svRewardCouponPercentageMemoKey "SV reward coupons can only fund SV locks"] $
     run lockManagerParty (request "create-lock" :: (svRewardCouponPercentageMemoKey, "0.5") :: faLock)
 

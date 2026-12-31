@@ -696,4 +696,85 @@ class GovernanceLockUtilTest extends AnyWordSpec with BaseTest {
       }
     }
   }
+
+  "Memo.isSvRewardCouponTopUp" should {
+    import glu.Memo.*
+
+    val topUpFields = Seq(
+      requestKey -> createLockRequest,
+      lockKindKey -> glu.LockKind.SuperValidator.kind,
+      lockSubjectKey -> "sv1",
+      svRewardCouponPercentageKey -> "0.25",
+    )
+
+    def memo(fields: Seq[(String, String)]): String =
+      glu.memoPrefix + fields.map { case (k, v) => s"$k=$v" }.mkString("&")
+
+    def withPercentage(percentage: String): Seq[(String, String)] =
+      topUpFields.map {
+        case (`svRewardCouponPercentageKey`, _) =>
+          svRewardCouponPercentageKey -> percentage
+        case field => field
+      }
+
+    "accept an SV lock create-lock request with the percentage" in {
+      isSvRewardCouponTopUp(memo(topUpFields)) shouldBe Right(true)
+      withClue("with an extra key whose value is empty") {
+        isSvRewardCouponTopUp(
+          memo(topUpFields :+ ("note" -> ""))
+        ) shouldBe Right(true)
+      }
+      withClue("with a percentage of 1") {
+        isSvRewardCouponTopUp(
+          memo(withPercentage("1.0"))
+        ) shouldBe Right(true)
+      }
+    }
+
+    "return false for other requests" in {
+      Seq(
+        "no percentage" -> memo(topUpFields.filterNot(_._1 == svRewardCouponPercentageKey)),
+        "an FA lock" -> memo(
+          topUpFields.map {
+            case (`lockKindKey`, _) => lockKindKey -> glu.LockKind.FeaturedApp.kind
+            case field => field
+          }
+        ),
+        "another request" -> memo(
+          topUpFields.map {
+            case (`requestKey`, _) => requestKey -> unlockRequest
+            case field => field
+          }
+        ),
+      ).foreach { case (description, memoString) =>
+        withClue(description) {
+          isSvRewardCouponTopUp(memoString) shouldBe Right(false)
+        }
+      }
+    }
+
+    "return an error for a memo that can't be parsed" in {
+      val notADecimal = "Invalid Decimal string"
+      val outOfRange = "Must be greater than 0.0 and at most 1.0"
+      Seq(
+        memo(topUpFields).stripPrefix(glu.memoPrefix) ->
+          "Memo must start with cip-127/memo:",
+        "" -> "Memo must start with cip-127/memo:",
+        memo((requestKey -> unlockRequest) +: topUpFields) ->
+          "Duplicate key in memo: request",
+        (memo(topUpFields) + "&") -> "Expected `key=value`",
+        memo(withPercentage("half")) -> notADecimal,
+        memo(withPercentage(".5")) -> notADecimal,
+        // Valid on the ledger, but not in Scala's Decimal format
+        memo(withPercentage("+0.25")) -> notADecimal,
+        memo(withPercentage("-0.1")) -> outOfRange,
+        memo(withPercentage("0.0")) -> outOfRange,
+        memo(withPercentage("1.1")) -> outOfRange,
+      ).foreach { case (memoString, error) =>
+        withClue(memoString) {
+          isSvRewardCouponTopUp(memoString).left.value should include(error)
+        }
+      }
+    }
+  }
 }

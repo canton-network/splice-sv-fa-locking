@@ -118,6 +118,21 @@ trait PackageVersionSupport extends NamedLogging {
       ignoreRedundantCheck = false,
     )
 
+  def supportsSvRewardCouponTopUps(
+      parties: Seq[PartyId],
+      now: CantonTimestamp,
+  )(implicit
+      tc: TraceContext
+  ): Future[FeatureSupport] =
+    isDarSupported(
+      parties,
+      PackageIdResolver.Package.SpliceAmulet,
+      now,
+      DarResources.amulet,
+      PackageVersionSupport.svRewardCouponTopUpsDar,
+      ignoreRedundantCheck = false,
+    )
+
   // DedicatedSynchronizer (splice-amulet) and the votes to register, update and archive it
   // (splice-dso-governance) ship in the same bump. Vetting this splice-dso-governance version
   // implies vetting the splice-amulet version it depends on, so one check covers both.
@@ -275,6 +290,9 @@ class TopologyAwarePackageVersionSupport private[environment] (
 }
 
 object PackageVersionSupport {
+
+  /** The oldest DAR that supports SV reward coupon top-ups. */
+  lazy val svRewardCouponTopUpsDar: DarResource = DarResources.amulet_0_1_27
 
   case class FeatureSupport(
       supported: Boolean,

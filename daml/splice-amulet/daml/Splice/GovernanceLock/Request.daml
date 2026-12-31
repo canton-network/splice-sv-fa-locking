@@ -353,10 +353,20 @@ governanceLockSpecificationParser : LockState -> Parser Memo GovernanceLockSpeci
 governanceLockSpecificationParser LS_Locked = GLS_FullLock <$> fullLockSpecificationParser
 governanceLockSpecificationParser LS_Vesting = GLS_VestingLock <$> vestingLockSpecificationParser
 
+svRewardCouponPercentageParser : Parser Memo (Optional Decimal)
+svRewardCouponPercentageParser = do
+  optPercentage <-
+    optionalDecimalMemoFieldParser svRewardCouponPercentageMemoKey
+  whenSome optPercentage \percentage ->
+    unless (percentage > 0.0 && percentage <= 1.0) $
+      assertFail $ errorInMemoKeyMessage svRewardCouponPercentageMemoKey $
+        "Must be greater than 0.0 and at most 1.0, got: " <> show percentage
+  pure optPercentage
+
 glr_createGovernanceLock_parser : Parser Memo GovernanceLockRequest
 glr_createGovernanceLock_parser = do
   fullSpecification <- fullLockSpecificationParser
-  svRewardCouponPercentage <- optionalDecimalMemoFieldParser svRewardCouponPercentageMemoKey
+  svRewardCouponPercentage <- svRewardCouponPercentageParser
   case (fullSpecification.kind, svRewardCouponPercentage) of
     (GLK_SuperValidatorRightsOwner _, _) -> pure ()
     (_, None) -> pure ()

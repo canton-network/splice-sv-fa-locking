@@ -3,6 +3,7 @@
 package org.lfdecentralizedtrust.splice.scan.util
 
 import com.digitalasset.canton.data.CantonTimestamp
+import com.digitalasset.canton.discard.Implicits.DiscardOps
 import com.digitalasset.canton.time.Clock
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
@@ -27,6 +28,7 @@ import java.time.Instant
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.{ExecutionContext, Future}
+import scala.jdk.CollectionConverters.SeqHasAsJava
 import cats.implicits.toTraverseOps
 
 abstract class ChoiceContextBuilder[DisclosedContract, ChoiceContext, Self](
@@ -75,6 +77,26 @@ abstract class ChoiceContextBuilder[DisclosedContract, ChoiceContext, Self](
     this
   }
 
+  def addContractIds(
+      contextKey: String,
+      contracts: Seq[Contract[?, ?]],
+      disclose: Boolean,
+  ): Self = {
+    contextEntries.addOne(
+      contextKey ->
+        new metadatav1.anyvalue.AV_List(
+          contracts
+            .map[metadatav1.AnyValue](contract =>
+              new metadatav1.anyvalue.AV_ContractId(
+                new AnyContract.ContractId(contract.contractId.contractId)
+              )
+            )
+            .asJava
+        )
+    )
+    if (disclose) discloseAll(contracts) else this
+  }
+
   def addOptionalContract(
       contextKey: String,
       optContract: Option[Contract[?, ?]],
@@ -99,6 +121,25 @@ abstract class ChoiceContextBuilder[DisclosedContract, ChoiceContext, Self](
     this
   }
 
+  def addTransferFactoryLockContext(
+      lockContext: ChoiceContextBuilder.TransferFactoryLockContext
+  ): Self = {
+    discloseAll(lockContext.lockedAmulets).discard
+    lockContext.optSvRewardCouponTopUp.foreach { topUp =>
+      addContractIds(
+        ChoiceContextBuilder.svRewardCouponsContextKey,
+        topUp.svRewardCoupons,
+        disclose = false,
+      ).discard
+      addContractIds(
+        ChoiceContextBuilder.issuingRoundsContextKey,
+        topUp.issuingRounds,
+        disclose = true,
+      )
+    }
+    this
+  }
+
   def addFeaturedAppRight(
       clock: Clock,
       dsoRules: DsoRules,
@@ -119,6 +160,25 @@ abstract class ChoiceContextBuilder[DisclosedContract, ChoiceContext, Self](
 }
 
 object ChoiceContextBuilder {
+  val svRewardCouponsContextKey = "sv-reward-coupons"
+  val issuingRoundsContextKey = "issuing-rounds"
+
+  final case class SvRewardCouponTopUp(
+      svRewardCoupons: Seq[
+        Contract[amulet.SvRewardCoupon.ContractId, amulet.SvRewardCoupon]
+      ],
+      issuingRounds: Seq[
+        Contract[round.IssuingMiningRound.ContractId, round.IssuingMiningRound]
+      ],
+  )
+
+  final case class TransferFactoryLockContext(
+      lockedAmulets: Seq[
+        Contract[amulet.LockedAmulet.ContractId, amulet.LockedAmulet]
+      ],
+      optSvRewardCouponTopUp: Option[SvRewardCouponTopUp],
+  )
+
   private def getAmuletRulesTransferContext[
       DisclosedContract,
       ChoiceContext,

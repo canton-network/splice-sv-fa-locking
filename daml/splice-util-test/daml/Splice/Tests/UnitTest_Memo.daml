@@ -74,6 +74,9 @@ test_memoParserWithAnyKeys = do
   let run = runParser $ memoParserWithAnyKeys memoPrefix
 
   expectSuccess (mkMemo [("a", "1"), ("c", "3")]) $ run $ memoPrefix <> "a=1&c=3"
+  -- A field with an empty value is valid
+  expectSuccess (mkMemo [("a", "1"), ("note", "")]) $
+    run $ memoPrefix <> "a=1&note="
 
   testCommonMemoParserFailures memoParserWithAnyKeys
 
