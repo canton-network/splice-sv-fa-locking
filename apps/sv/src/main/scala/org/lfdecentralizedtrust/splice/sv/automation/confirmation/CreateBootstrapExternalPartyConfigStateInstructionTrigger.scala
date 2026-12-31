@@ -15,6 +15,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRules_Cre
 import org.lfdecentralizedtrust.splice.environment.SpliceLedgerConnection
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import com.digitalasset.canton.tracing.TraceContext
 import io.opentelemetry.api.trace.Tracer
 
@@ -33,14 +34,18 @@ class CreateBootstrapExternalPartyConfigStateInstructionTrigger(
   private val svParty = dsoStore.key.svParty
   private val dsoParty = dsoStore.key.dsoParty
 
-  override def retrieveTasks()(implicit tc: TraceContext): Future[Seq[Unit]] = {
-    for {
-      configStateExists <- dsoStore.existsExternalPartyConfigStateWithOffset()
-      confirmations <- dsoStore.listCreateBootstrapExternalPartyConfigStateInstructionConfirmation(
-        svParty
+  override def retrieveTasks()(implicit tc: TraceContext): Future[Seq[Unit]] =
+    dsoStore
+      .existsExternalPartyConfigStateWithOffset()
+      .map(!_.value)
+      .andM(
+        dsoStore
+          .listCreateBootstrapExternalPartyConfigStateInstructionConfirmation(
+            svParty
+          )
+          .map(_.isEmpty)
       )
-    } yield Seq(()).filter(_ => !configStateExists.value && confirmations.isEmpty)
-  }
+      .map(needed => if (needed) Seq(()) else Seq.empty)
 
   override def completeTask(
       task: Unit

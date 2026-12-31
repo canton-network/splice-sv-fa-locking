@@ -144,6 +144,7 @@ import org.lfdecentralizedtrust.splice.util.{
   PackageQualifiedName,
   QualifiedName,
 }
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import org.lfdecentralizedtrust.splice.util.PrettyInstances.*
 
 import java.io.ByteArrayInputStream
@@ -2628,16 +2629,19 @@ class HttpScanHandler(
     implicit val tc = extracted
     withSpan(s"$workflowId.getBackfillingStatus") { _ => _ =>
       // TODO(#7728) include the votes store backfilling once we switch over the HTTP endpoints
-      for {
-        updateHistoryStatus <- updateHistory.getBackfillingState()
-        txLogStatus <- store.multiDomainAcsStore.getTxLogBackfillingState()
-        updateHistoryComplete = updateHistoryStatus == BackfillingState.Complete
-        txLogComplete = txLogStatus == TxLogBackfillingState.Complete
-      } yield ScanResource.GetBackfillingStatusResponse.OK(
-        definitions.GetBackfillingStatusResponse(
-          complete = updateHistoryComplete && txLogComplete
+      updateHistory
+        .getBackfillingState()
+        .map(_ == BackfillingState.Complete)
+        .andM(
+          store.multiDomainAcsStore
+            .getTxLogBackfillingState()
+            .map(_ == TxLogBackfillingState.Complete)
         )
-      )
+        .map(complete =>
+          ScanResource.GetBackfillingStatusResponse.OK(
+            definitions.GetBackfillingStatusResponse(complete = complete)
+          )
+        )
     }
   }
 

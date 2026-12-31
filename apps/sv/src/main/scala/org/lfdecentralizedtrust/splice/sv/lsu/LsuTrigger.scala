@@ -199,21 +199,22 @@ class LsuTrigger(
   )(implicit tc: TraceContext): Future[Boolean] = {
     announcements.find(a => now.isAfter(a.upgradeTime)) match {
       case Some(announcement) =>
-        for {
-          sequencerId <- currentSynchronizerNode.sequencerAdminConnection.getSequencerId
-          hasNoSuccessor <- currentSynchronizerNode.sequencerAdminConnection
-            .lookupSequencerSuccessors(
-              announcement.successorSynchronizerId.logical,
-              sequencerId,
-              Some(announcement.successorSynchronizerId.tryAsPhysical),
-              Some(TopologyChangeOp.Replace),
-            )
-            .map(_.isEmpty)
-          participantPsid <- participantAdminConnection
-            .getPhysicalSynchronizerId(currentPsid.logical)
-        } yield {
-          hasNoSuccessor && participantPsid.opaque != announcement.successorSynchronizerId
-        }
+        currentSynchronizerNode.sequencerAdminConnection.getSequencerId
+          .flatMap(sequencerId =>
+            currentSynchronizerNode.sequencerAdminConnection
+              .lookupSequencerSuccessors(
+                announcement.successorSynchronizerId.logical,
+                sequencerId,
+                Some(announcement.successorSynchronizerId.tryAsPhysical),
+                Some(TopologyChangeOp.Replace),
+              )
+              .map(_.isEmpty)
+          )
+          .andM(
+            participantAdminConnection
+              .getPhysicalSynchronizerId(currentPsid.logical)
+              .map(_.opaque != announcement.successorSynchronizerId)
+          )
       case None => Future.successful(false)
     }
   }
