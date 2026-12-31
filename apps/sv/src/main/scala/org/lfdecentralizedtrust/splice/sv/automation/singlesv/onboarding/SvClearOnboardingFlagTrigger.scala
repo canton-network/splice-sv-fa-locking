@@ -12,6 +12,7 @@ import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.Topol
 import org.lfdecentralizedtrust.splice.environment.{ParticipantAdminConnection, RetryFor}
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.util.AssignedContract
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.topology.admin.grpc.TopologyStoreId
 import com.digitalasset.canton.topology.store.TimeQuery
@@ -208,29 +209,28 @@ class SvClearOnboardingFlagTrigger(
 
   override protected def isStaleTask(
       task: SvClearOnboardingFlagTrigger.Task
-  )(implicit tc: TraceContext): Future[Boolean] = {
-    for {
-      dsoRules <- dsoStore.getDsoRules()
-      dsoHostingParticipants <- participantAdminConnection
-        .getPartyToParticipant(
-          dsoRules.domain,
-          dsoParty,
-          topologySnapshot = TopologySnapshot.Sequenced,
+  )(implicit tc: TraceContext): Future[Boolean] =
+    isNotConnectedToSync().orM(
+      dsoStore
+        .getDsoRules()
+        .flatMap(dsoRules =>
+          participantAdminConnection
+            .getPartyToParticipant(
+              dsoRules.domain,
+              dsoParty,
+              topologySnapshot = TopologySnapshot.Sequenced,
+            )
+            .map(
+              _.mapping.participants.contains(
+                HostingParticipant(
+                  task.participantId,
+                  ParticipantPermission.Submission,
+                  onboarding = false,
+                )
+              )
+            )
         )
-        .map(_.mapping.participants)
-      notConnected <- isNotConnectedToSync()
-    } yield {
-      dsoHostingParticipants
-        .contains(
-          HostingParticipant(
-            task.participantId,
-            ParticipantPermission.Submission,
-            onboarding = false,
-          )
-        ) || notConnected
-    }
-  }
-
+    )
 }
 
 object SvClearOnboardingFlagTrigger {

@@ -17,6 +17,7 @@ import com.digitalasset.canton.tracing.TraceContext
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -81,16 +82,19 @@ class UpdateExternalPartyConfigStateTrigger(
 
   override protected def isStaleTask(
       task: ScheduledTaskTrigger.ReadyTask[UpdateExternalPartyConfigStateTrigger.Task]
-  )(implicit tc: TraceContext): Future[Boolean] = {
-    for {
-      oldest <- store.multiDomainAcsStore.lookupContractById(
+  )(implicit tc: TraceContext): Future[Boolean] =
+    store.multiDomainAcsStore
+      .lookupContractById(
         splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION
       )(task.work.externalPartyConfigStatePair.oldest.contractId)
-      newest <- store.multiDomainAcsStore.lookupContractById(
-        splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION
-      )(task.work.externalPartyConfigStatePair.newest.contractId)
-    } yield (oldest.isEmpty || newest.isEmpty)
-  }
+      .map(_.isEmpty)
+      .orM(
+        store.multiDomainAcsStore
+          .lookupContractById(
+            splice.externalpartyconfigstate.ExternalPartyConfigState.COMPANION
+          )(task.work.externalPartyConfigStatePair.newest.contractId)
+          .map(_.isEmpty)
+      )
 }
 
 object UpdateExternalPartyConfigStateTrigger {

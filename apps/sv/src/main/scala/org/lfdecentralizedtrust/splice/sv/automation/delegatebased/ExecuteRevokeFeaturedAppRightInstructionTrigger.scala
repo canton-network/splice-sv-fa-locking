@@ -16,6 +16,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.dso.instruction.Revok
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -67,12 +68,16 @@ class ExecuteRevokeFeaturedAppRightInstructionTrigger(
   override protected def isStaleTask(
       task: SvDsoStore.RevokeFeaturedAppRightInstructionWithRight
   )(implicit tc: TraceContext): Future[Boolean] =
-    for {
-      instruction <- store.multiDomainAcsStore.lookupContractById(
+    store.multiDomainAcsStore
+      .lookupContractById(
         RevokeFeaturedAppRightInstruction.COMPANION
       )(task.instruction.contractId)
-      featuredAppRight <- store.multiDomainAcsStore.lookupContractById(FeaturedAppRight.COMPANION)(
-        task.featuredAppRightCid
+      .map(_.isEmpty)
+      .orM(
+        store.multiDomainAcsStore
+          .lookupContractById(FeaturedAppRight.COMPANION)(
+            task.featuredAppRightCid
+          )
+          .map(_.isEmpty)
       )
-    } yield instruction.isEmpty || featuredAppRight.isEmpty
 }

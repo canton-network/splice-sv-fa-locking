@@ -2,7 +2,6 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.singlesv
 
-import cats.implicits.catsSyntaxTuple2Semigroupal
 import com.google.protobuf.ByteString
 import com.digitalasset.canton.SynchronizerAlias
 import com.digitalasset.canton.admin.api.client.data.SequencingParameters as ConsoleSequencingParameters
@@ -21,6 +20,7 @@ import org.lfdecentralizedtrust.splice.automation.{
 import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.ReconcileSequencingParametersTrigger.Task
 import org.lfdecentralizedtrust.splice.sv.config.BftSequencingParameters
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 
@@ -80,12 +80,10 @@ class ReconcileSequencingParametersTrigger(
 
   override def isStaleTask(
       task: Task
-  )(implicit tc: TraceContext): Future[Boolean] = {
-    (
-      participantAdminConnection.getPhysicalSynchronizerId(alias).map(_ != task.synchronizerId),
-      isNotConnectedToSync(),
-    ).mapN(_ || _)
-  }
+  )(implicit tc: TraceContext): Future[Boolean] =
+    isNotConnectedToSync().orM(
+      participantAdminConnection.getPhysicalSynchronizerId(alias).map(_ != task.synchronizerId)
+    )
 }
 
 object ReconcileSequencingParametersTrigger {

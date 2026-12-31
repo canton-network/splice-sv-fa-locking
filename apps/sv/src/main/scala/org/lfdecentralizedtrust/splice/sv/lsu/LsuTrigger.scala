@@ -28,6 +28,7 @@ import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
 import org.lfdecentralizedtrust.splice.sv.lsu.LsuTrigger.LsuTransferTask
 import org.lfdecentralizedtrust.splice.sv.onboarding.SynchronizerNodeReconciler
 import org.lfdecentralizedtrust.splice.sv.onboarding.SynchronizerNodeReconciler.SynchronizerNodeState.OnboardedImmediately
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import java.nio.file.Path
 import scala.concurrent.{ExecutionContext, Future}
@@ -73,27 +74,27 @@ class LsuTrigger(
       physicalSynchronizerId <- currentSynchronizerNode.sequencerAdminConnection
         .getPhysicalSynchronizerId()
       announcements <- announcements(now, physicalSynchronizerId)
-      sequencerNotInitialized <- isNodeNotInitialized(
-        successorSynchronizerNode.sequencerAdminConnection,
-        "sequencer",
-      )
-      mediatorNotInitialized <- isNodeNotInitialized(
-        successorSynchronizerNode.mediatorAdminConnection,
-        "mediator",
-      )
-      participantNeedsManualLsu <- participantNeedsManualLsu(
-        now,
-        physicalSynchronizerId,
-        announcements.map(_.mapping),
-      )
-    } yield {
-      announcements
-        .filter { _ =>
-          sequencerNotInitialized || mediatorNotInitialized || participantNeedsManualLsu
-        }
-        .map(result => LsuTransferTask(result.mapping))
-    }
-
+      needsLsu <-
+        if (announcements.isEmpty) Future.successful(false)
+        else
+          isNodeNotInitialized(
+            successorSynchronizerNode.sequencerAdminConnection,
+            "sequencer",
+          )
+            .orM(
+              isNodeNotInitialized(
+                successorSynchronizerNode.mediatorAdminConnection,
+                "mediator",
+              )
+            )
+            .orM(
+              participantNeedsManualLsu(
+                now,
+                physicalSynchronizerId,
+                announcements.map(_.mapping),
+              )
+            )
+    } yield if (needsLsu) announcements.map(a => LsuTransferTask(a.mapping)) else Seq.empty
   }
 
   private def isNodeNotInitialized[T <: StatusAdminConnection](
@@ -198,21 +199,22 @@ class LsuTrigger(
   )(implicit tc: TraceContext): Future[Boolean] = {
     announcements.find(a => now.isAfter(a.upgradeTime)) match {
       case Some(announcement) =>
-        for {
-          sequencerId <- currentSynchronizerNode.sequencerAdminConnection.getSequencerId
-          hasNoSuccessor <- currentSynchronizerNode.sequencerAdminConnection
-            .lookupSequencerSuccessors(
-              announcement.successorSynchronizerId.logical,
-              sequencerId,
-              Some(announcement.successorSynchronizerId.tryAsPhysical),
-              Some(TopologyChangeOp.Replace),
-            )
-            .map(_.isEmpty)
-          participantPsid <- participantAdminConnection
-            .getPhysicalSynchronizerId(currentPsid.logical)
-        } yield {
-          hasNoSuccessor && participantPsid.opaque != announcement.successorSynchronizerId
-        }
+        currentSynchronizerNode.sequencerAdminConnection.getSequencerId
+          .flatMap(sequencerId =>
+            currentSynchronizerNode.sequencerAdminConnection
+              .lookupSequencerSuccessors(
+                announcement.successorSynchronizerId.logical,
+                sequencerId,
+                Some(announcement.successorSynchronizerId.tryAsPhysical),
+                Some(TopologyChangeOp.Replace),
+              )
+              .map(_.isEmpty)
+          )
+          .andM(
+            participantAdminConnection
+              .getPhysicalSynchronizerId(currentPsid.logical)
+              .map(_.opaque != announcement.successorSynchronizerId)
+          )
       case None => Future.successful(false)
     }
   }

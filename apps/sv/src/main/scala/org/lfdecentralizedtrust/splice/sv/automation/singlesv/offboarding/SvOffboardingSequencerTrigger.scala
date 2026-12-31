@@ -19,6 +19,7 @@ import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologySnapshot
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyTransactionType.AuthorizedState
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SyncConnectionStalenessCheck
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.CollectionHasAsScala
@@ -97,20 +98,21 @@ class SvOffboardingSequencerTrigger(
 
   override protected def isStaleTask(task: SequencerId)(implicit
       tc: TraceContext
-  ): Future[Boolean] = {
-    for {
-      // TODO(tech-debt): pass through the domain id from the task, and double-check staleness check for races
-      dsoRules <- dsoStore.getDsoRules()
-      sequencerSyncState <- participantAdminConnection.getSequencerSynchronizerState(
-        dsoRules.domain,
-        TopologySnapshot.Sequenced,
-        AuthorizedState,
-      )
-      notConnected <- isNotConnectedToSync()
-    } yield {
-      !sequencerSyncState.mapping.active.contains(task) || notConnected
-    }
-  }
+  ): Future[Boolean] =
+    // TODO(tech-debt): pass through the domain id from the task, and double-check staleness check for races
+    isNotConnectedToSync().orM(
+      dsoStore
+        .getDsoRules()
+        .flatMap(dsoRules =>
+          participantAdminConnection
+            .getSequencerSynchronizerState(
+              dsoRules.domain,
+              TopologySnapshot.Sequenced,
+              AuthorizedState,
+            )
+            .map(!_.mapping.active.contains(task))
+        )
+    )
 
   private def getSequencerIds(
       members: Iterable[SynchronizerNodeConfig]

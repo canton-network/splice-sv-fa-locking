@@ -15,6 +15,7 @@ import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.onboarding.SvOnboardingUnlimitedTrafficTrigger.UnlimitedTraffic
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.util.AmuletConfigSchedule
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import com.digitalasset.canton.config.NonNegativeFiniteDuration
 import com.digitalasset.canton.config.RequireTypes.NonNegativeLong
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
@@ -109,17 +110,16 @@ class SvOnboardingUnlimitedTrafficTrigger(
 
   override protected def isStaleTask(task: Task)(implicit
       tc: TraceContext
-  ): Future[Boolean] = {
-    for {
-      sequencerAdminConnection <- synchronizerNodeService.sequencerAdminConnection()
-      dsoRulesAndStates <- dsoStore.getDsoRulesWithSvNodeStates()
-      trafficState <- sequencerAdminConnection.getSequencerTrafficControlState(task.memberId)
-    } yield {
-      !dsoRulesAndStates
-        .activeSvParticipantAndMediatorIds(task.synchronizerId)
-        .contains(task.memberId) || trafficState.extraTrafficLimit == UnlimitedTraffic
-    }
-  }
+  ): Future[Boolean] =
+    dsoStore
+      .getDsoRulesWithSvNodeStates()
+      .map(!_.activeSvParticipantAndMediatorIds(task.synchronizerId).contains(task.memberId))
+      .orM(
+        synchronizerNodeService
+          .sequencerAdminConnection()
+          .flatMap(_.getSequencerTrafficControlState(task.memberId))
+          .map(_.extraTrafficLimit == UnlimitedTraffic)
+      )
 }
 
 object SvOnboardingUnlimitedTrafficTrigger {

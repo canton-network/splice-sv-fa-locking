@@ -18,6 +18,7 @@ import org.lfdecentralizedtrust.splice.scan.store.{
   ScanRewardsReferenceStore,
 }
 import org.lfdecentralizedtrust.splice.store.UpdateHistory
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import com.digitalasset.canton.lifecycle.{AsyncOrSyncCloseable, SyncCloseable}
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.tracing.TraceContext
@@ -121,14 +122,14 @@ class RewardComputationTrigger(
   override protected def isStaleTask(
       task: RewardComputationTrigger.Task
   )(implicit tc: TraceContext): Future[Boolean] =
-    for {
-      contractExists <- rewardsReferenceStore
-        .listActiveCalculateRewardsV2ForRound(task.roundNumber)
-        .map(_.nonEmpty)
-      alreadyComputed <- appRewardsStore
-        .roundsWithComputedRewards(Seq(task.roundNumber))
-        .map(_.nonEmpty)
-    } yield !contractExists || alreadyComputed
+    rewardsReferenceStore
+      .listActiveCalculateRewardsV2ForRound(task.roundNumber)
+      .map(_.isEmpty)
+      .orM(
+        appRewardsStore
+          .roundsWithComputedRewards(Seq(task.roundNumber))
+          .map(_.nonEmpty)
+      )
 
   override def closeAsync(): Seq[AsyncOrSyncCloseable] =
     super.closeAsync() :+

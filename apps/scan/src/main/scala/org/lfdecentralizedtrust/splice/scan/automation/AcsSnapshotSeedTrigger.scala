@@ -24,6 +24,7 @@ import org.lfdecentralizedtrust.splice.scan.store.AcsSnapshotStore.{
 import org.lfdecentralizedtrust.splice.scan.store.bulk.AcsSnapshotSeed
 import org.lfdecentralizedtrust.splice.scan.store.historystart.HistoryReadiness
 import org.lfdecentralizedtrust.splice.store.HistoryMetrics
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.concurrent.{ExecutionContext, Future}
@@ -149,13 +150,19 @@ class AcsSnapshotSeedTrigger(
     * stays correct.
     */
   override protected def isStaleTask(task: SeedTask)(implicit tc: TraceContext): Future[Boolean] =
-    for {
-      state <- seedProgress.seedState()
-      current <- store.getIncrementalSnapshot(table)
-    } yield state.exists(_.finishedSeeding) || (task match {
-      case ResumeSeed(snapshot) => !current.contains(snapshot)
-      case MarkAsSeeded | SeedSnapshots(_, _) => current.isDefined
-    })
+    seedProgress
+      .seedState()
+      .map(_.exists(_.finishedSeeding))
+      .orM(
+        store
+          .getIncrementalSnapshot(table)
+          .map(current =>
+            task match {
+              case ResumeSeed(snapshot) => !current.contains(snapshot)
+              case MarkAsSeeded | SeedSnapshots(_, _) => current.isDefined
+            }
+          )
+      )
 }
 
 object AcsSnapshotSeedTrigger {

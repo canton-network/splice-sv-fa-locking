@@ -19,6 +19,7 @@ import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.codegen.java.splice.dsorules.DsoRulesConfig
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
 import org.lfdecentralizedtrust.splice.sv.store.{FeaturedAppUnderlockConfig, SvDsoStore}
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -116,14 +117,17 @@ class ExecuteFeaturedAppUnderlockInstructionTrigger(
   override protected def isStaleTask(
       task: SvDsoStore.FeaturedAppUnderlockInstructionWithRight
   )(implicit tc: TraceContext): Future[Boolean] =
-    for {
-      instruction <- store.multiDomainAcsStore.lookupContractById(
-        FeaturedAppUnderlockInstruction.COMPANION
-      )(task.instruction.contractId)
-      featuredAppRight <- store.multiDomainAcsStore.lookupContractById(
-        FeaturedAppRight.COMPANION
-      )(task.featuredAppRightCid)
-      dsoRules <- store.getDsoRules()
-    } yield instruction.isEmpty || featuredAppRight.isEmpty ||
-      isBlockedByDisabledEnforcement(task, dsoRules.payload.config)
+    store.multiDomainAcsStore
+      .lookupContractById(FeaturedAppUnderlockInstruction.COMPANION)(task.instruction.contractId)
+      .map(_.isEmpty)
+      .orM(
+        store.multiDomainAcsStore
+          .lookupContractById(FeaturedAppRight.COMPANION)(task.featuredAppRightCid)
+          .map(_.isEmpty)
+      )
+      .orM(
+        store
+          .getDsoRules()
+          .map(dsoRules => isBlockedByDisabledEnforcement(task, dsoRules.payload.config))
+      )
 }

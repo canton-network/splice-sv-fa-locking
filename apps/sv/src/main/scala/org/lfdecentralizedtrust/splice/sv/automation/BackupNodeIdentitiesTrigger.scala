@@ -25,6 +25,7 @@ import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.sv.migration.SynchronizerNodeIdentities
 import org.lfdecentralizedtrust.splice.util.BackupDump
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{blocking, ExecutionContextExecutor, Future}
 
@@ -44,11 +45,14 @@ final class BackupNodeIdentitiesTrigger(
     if (taskCompleted.get()) {
       Future.successful(Seq.empty)
     } else {
-      for {
-        node <- synchronizerNodeService.activeSynchronizerNode()
-        sequencerInitialized <- node.sequencerAdminConnection.isNodeInitialized()
-        mediatorInitialized <- node.mediatorAdminConnection.isNodeInitialized()
-      } yield if (sequencerInitialized && mediatorInitialized) Seq(()) else Seq.empty
+      synchronizerNodeService
+        .activeSynchronizerNode()
+        .flatMap(node =>
+          node.sequencerAdminConnection
+            .isNodeInitialized()
+            .andM(node.mediatorAdminConnection.isNodeInitialized())
+        )
+        .map(initialized => if (initialized) Seq(()) else Seq.empty)
     }
   protected def completeTask(task: Unit)(implicit tc: TraceContext): Future[TaskOutcome] = {
     val now = context.clock.now.toInstant

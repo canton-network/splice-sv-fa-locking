@@ -110,6 +110,7 @@ org.lfdecentralizedtrust.splice.util.ExerciseNodeTest
 org.lfdecentralizedtrust.splice.util.FeaturedAppRightUtilTest
 org.lfdecentralizedtrust.splice.util.GovernanceLockUtilTest
 org.lfdecentralizedtrust.splice.util.IpCidrRateLimitsTest
+org.lfdecentralizedtrust.splice.util.MonadUtilExtensionTest
 org.lfdecentralizedtrust.splice.util.PolicyTest
 org.lfdecentralizedtrust.splice.util.SpliceCircuitBreakerTest
 org.lfdecentralizedtrust.splice.util.SpliceRateLimiterTest
