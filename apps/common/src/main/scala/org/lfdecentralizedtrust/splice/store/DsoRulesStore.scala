@@ -5,6 +5,7 @@ package org.lfdecentralizedtrust.splice.store
 import org.lfdecentralizedtrust.splice.codegen.java.splice
 import org.lfdecentralizedtrust.splice.store.MultiDomainAcsStore.QueryResult
 import org.lfdecentralizedtrust.splice.util.{AssignedContract, Contract, ContractWithState}
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
 import com.digitalasset.canton.participant.pretty.Implicits.prettyContractId
 import com.digitalasset.canton.topology.{SynchronizerId, MediatorId, Member, ParticipantId, PartyId}
@@ -239,13 +240,14 @@ object DsoRulesStore {
     def isStale(
         store: MultiDomainAcsStore
     )(implicit tc: TraceContext, ec: ExecutionContext): Future[Boolean] =
-      for {
-        checkDsoRules <- store.lookupContractById(splice.dsorules.DsoRules.COMPANION)(
-          dsoRules.contractId
+      store
+        .lookupContractById(splice.dsorules.DsoRules.COMPANION)(dsoRules.contractId)
+        .map(_.isEmpty)
+        .orM(
+          store
+            .lookupContractById(splice.dso.svstate.SvNodeState.COMPANION)(svNodeState.contractId)
+            .map(_.isEmpty)
         )
-        checkSvNodeState <- store
-          .lookupContractById(splice.dso.svstate.SvNodeState.COMPANION)(svNodeState.contractId)
-      } yield checkDsoRules.isEmpty || checkSvNodeState.isEmpty
 
     def lookupActiveSequencerIdConfigFor(
         decentralizedSynchronizerId: SynchronizerId,

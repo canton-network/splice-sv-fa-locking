@@ -2,7 +2,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.singlesv
 
-import cats.syntax.traverse.*
+import cats.syntax.foldable.*
 import com.digitalasset.canton.config.RequireTypes.PositiveInt
 import com.digitalasset.canton.util.MonadUtil
 import com.daml.ledger.javaapi.data.codegen.ContractCompanion
@@ -25,6 +25,7 @@ import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SvTopologyStatePol
 }
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
 import org.lfdecentralizedtrust.splice.util.AssignedContract
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import pprint.Tree
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -100,14 +101,14 @@ abstract class SvTopologyStatePollingAndAssignedTrigger[Task](
 
   override protected def isStaleTask(task: TaskTrigger)(implicit
       tc: TraceContext
-  ): Future[Boolean] = {
-    for {
-      noDsoRules <- store.lookupDsoRules().map(_.isEmpty)
-      // required to prevent bogus topology transactions from being created during LSUs
-      connectedSyncs <- participantAdminConnection.traverse(_.listConnectedSynchronizers())
-    } yield noDsoRules || connectedSyncs.exists(_.isEmpty)
-
-  }
+  ): Future[Boolean] =
+    store
+      .lookupDsoRules()
+      .map(_.isEmpty)
+      .orM(
+        // required to prevent bogus topology transactions from being created during LSUs
+        participantAdminConnection.existsM(_.listConnectedSynchronizers().map(_.isEmpty))
+      )
 
   override protected def completeTask(task: TaskTrigger)(implicit
       tc: TraceContext

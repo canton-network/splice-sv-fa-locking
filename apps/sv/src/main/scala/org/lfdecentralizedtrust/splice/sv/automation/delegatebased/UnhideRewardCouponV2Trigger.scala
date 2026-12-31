@@ -20,6 +20,7 @@ import org.lfdecentralizedtrust.splice.environment.PackageIdResolver
 import org.lfdecentralizedtrust.splice.store.AppStoreWithIngestion.SpliceLedgerConnectionPriority
 import org.lfdecentralizedtrust.splice.store.PageLimit
 import org.lfdecentralizedtrust.splice.sv.config.SvAppBackendConfig
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
@@ -61,15 +62,14 @@ class UnhideRewardCouponV2Trigger(
 
   override protected def isStaleTask(task: Task)(implicit
       tc: TraceContext
-  ): Future[Boolean] = {
-    for {
-      coupons <- store.listNonObserverRewardCouponsV2ForProvider(
+  ): Future[Boolean] =
+    store
+      .listNonObserverRewardCouponsV2ForProvider(
         task.providerParty,
         PageLimit.tryCreate(1),
       )
-      supported <- hasSupportedAmuletVersion(task.providerParty)
-    } yield coupons.isEmpty || !supported
-  }
+      .map(_.isEmpty)
+      .orM(hasSupportedAmuletVersion(task.providerParty).map(!_))
 
   override def completeTaskAsDsoDelegate(
       task: Task,

@@ -22,6 +22,7 @@ import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologyTransactionType.AuthorizedState
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SyncConnectionStalenessCheck
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.OptionConverters.RichOptional
@@ -132,18 +133,16 @@ class SvOnboardingMediatorProposalTrigger(
 
   override protected def isStaleTask(task: MediatorToOnboard)(implicit
       tc: TraceContext
-  ): Future[Boolean] = {
-    for {
-      notConnected <- isNotConnectedToSync()
-      state <- participantAdminConnection.getMediatorSynchronizerState(
-        task.synchronizerId,
-        TopologySnapshot.Sequenced,
-        AuthorizedState,
-      )
-    } yield {
-      state.mapping.active.contains(task.mediatorId) || notConnected
-    }
-  }
+  ): Future[Boolean] =
+    isNotConnectedToSync().orM(
+      participantAdminConnection
+        .getMediatorSynchronizerState(
+          task.synchronizerId,
+          TopologySnapshot.Sequenced,
+          AuthorizedState,
+        )
+        .map(_.mapping.active.contains(task.mediatorId))
+    )
 }
 
 object SvOnboardingMediatorProposalTrigger {

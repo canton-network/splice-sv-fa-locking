@@ -28,6 +28,7 @@ import io.grpc.Status
 import io.opentelemetry.api.trace.Tracer
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SyncConnectionStalenessCheck
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -123,17 +124,20 @@ class SvOnboardingPartyToParticipantProposalTrigger(
   // but importantly we rerun the check that there are already two proposals for the new serial.
   override protected def isStaleTask(task: Task)(implicit
       tc: TraceContext
-  ): Future[Boolean] = for {
-    dsoRules <- dsoStore.getDsoRules()
-    partyToParticipant <- participantAdminConnection.getPartyToParticipant(
-      dsoRules.domain,
-      dsoParty,
-      topologySnapshot = TopologySnapshot.Sequenced,
+  ): Future[Boolean] =
+    isNotConnectedToSync().orM(
+      dsoStore
+        .getDsoRules()
+        .flatMap(dsoRules =>
+          participantAdminConnection
+            .getPartyToParticipant(
+              dsoRules.domain,
+              dsoParty,
+              topologySnapshot = TopologySnapshot.Sequenced,
+            )
+            .map(_.base.serial != task.serial)
+        )
     )
-    notConnected <- isNotConnectedToSync()
-  } yield {
-    partyToParticipant.base.serial != task.serial || notConnected
-  }
 }
 
 object SvOnboardingPartyToParticipantProposalTrigger {

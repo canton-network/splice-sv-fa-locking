@@ -2,6 +2,7 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
+import cats.syntax.foldable.*
 import org.lfdecentralizedtrust.splice.sv.automation.unavailableparties.UnavailablePartiesGuard
 import org.apache.pekko.stream.Materializer
 import org.lfdecentralizedtrust.splice.automation.{
@@ -255,13 +256,13 @@ class FeaturedAppActivityMarkerTrigger(
   }
 
   override protected def isStaleTask(task: Task)(implicit tc: TraceContext): Future[Boolean] =
-    for {
-      markers <- MonadUtil.sequentialTraverse(task.markers.toList)(m =>
-        store.multiDomainAcsStore.lookupContractById(amulet.FeaturedAppActivityMarker.COMPANION)(
+    task.markers.existsM(m =>
+      store.multiDomainAcsStore
+        .lookupContractById(amulet.FeaturedAppActivityMarker.COMPANION)(
           m.contractId
         )
-      )
-    } yield markers.exists(_.isEmpty)
+        .map(_.isEmpty)
+    )
 }
 
 object FeaturedAppActivityMarkerTrigger

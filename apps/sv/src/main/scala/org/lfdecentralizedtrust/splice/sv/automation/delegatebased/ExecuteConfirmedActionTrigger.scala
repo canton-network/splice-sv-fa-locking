@@ -40,6 +40,7 @@ import org.lfdecentralizedtrust.splice.sv.SvApp.{isDevNet, isSvName, isSvParty}
 import org.lfdecentralizedtrust.splice.sv.automation.confirmation.FeaturedAppUnderlockStatusUpdateTrigger
 import org.lfdecentralizedtrust.splice.sv.store.FeaturedAppUnderlockStatus
 import org.lfdecentralizedtrust.splice.util.AssignedContract
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 import org.lfdecentralizedtrust.splice.util.PrettyInstances.*
 import com.digitalasset.canton.topology.PartyId
 import com.digitalasset.canton.tracing.TraceContext
@@ -222,26 +223,26 @@ class ExecuteConfirmedActionTrigger(
       case arcDsoRules: ARC_DsoRules =>
         arcDsoRules.dsoAction match {
           case confirmSvAction: SRARC_ConfirmSvOnboarding =>
-            for {
-              isSvOnboardingConfirmed <- store
-                .lookupSvOnboardingConfirmedByParty(
-                  PartyId.tryFromProtoPrimitive(
-                    confirmSvAction.dsoRules_ConfirmSvOnboardingValue.newSvParty
-                  )
+            store
+              .lookupSvOnboardingConfirmedByParty(
+                PartyId.tryFromProtoPrimitive(
+                  confirmSvAction.dsoRules_ConfirmSvOnboardingValue.newSvParty
                 )
-                .map(_.nonEmpty)
-              newSvParty = PartyId.tryFromProtoPrimitive(
-                confirmSvAction.dsoRules_ConfirmSvOnboardingValue.newSvParty
               )
-              newSvName = confirmSvAction.dsoRules_ConfirmSvOnboardingValue.newSvName
-              isSvPartOfDso <- store
-                .getDsoRules()
-                .map(dsoRules =>
-                  isSvParty(newSvParty, dsoRules) || (
-                    !isDevNet(dsoRules) && isSvName(newSvName, dsoRules)
-                  )
+              .map(_.nonEmpty)
+              .orM {
+                val newSvParty = PartyId.tryFromProtoPrimitive(
+                  confirmSvAction.dsoRules_ConfirmSvOnboardingValue.newSvParty
                 )
-            } yield isSvOnboardingConfirmed || isSvPartOfDso
+                val newSvName = confirmSvAction.dsoRules_ConfirmSvOnboardingValue.newSvName
+                store
+                  .getDsoRules()
+                  .map(dsoRules =>
+                    isSvParty(newSvParty, dsoRules) || (
+                      !isDevNet(dsoRules) && isSvName(newSvName, dsoRules)
+                    )
+                  )
+              }
           case action: SRARC_CreateTransferCommandCounter =>
             for {
               transferCommandCounterO <- store.lookupTransferCommandCounterBySender(
@@ -255,10 +256,12 @@ class ExecuteConfirmedActionTrigger(
               rulesO <- store.lookupExternalPartyAmuletRules()
             } yield rulesO.value.isDefined
           case _: SRARC_CreateBootstrapExternalPartyConfigStateInstruction =>
-            for {
-              instructionO <- store.lookupBootstrapExternalPartyConfigStateInstruction()
-              configStateExists <- store.existsExternalPartyConfigStateWithOffset()
-            } yield instructionO.isDefined || configStateExists.value
+            store
+              .lookupBootstrapExternalPartyConfigStateInstruction()
+              .map(_.isDefined)
+              .orM(
+                store.existsExternalPartyConfigStateWithOffset().map(_.value)
+              )
           case action: SRARC_CreateFeaturedAppUnderlockInstruction =>
             val status = FeaturedAppUnderlockStatus(
               PartyId.tryFromProtoPrimitive(
@@ -281,24 +284,24 @@ class ExecuteConfirmedActionTrigger(
       case arcAnsEntryContext: ARC_AnsEntryContext =>
         arcAnsEntryContext.ansEntryContextAction match {
           case collectPaymentAction: ANSRARC_CollectInitialEntryPayment =>
-            for {
-              isRoundFromTransferContextClosed <- store.multiDomainAcsStore
-                .lookupContractById(OpenMiningRound.COMPANION)(
-                  collectPaymentAction.ansEntryContext_CollectInitialEntryPaymentValue.transferContext.openMiningRound
-                )
-                .map(_.isEmpty)
-              isAnsContextDefined <- store
-                .lookupAnsEntryContext(arcAnsEntryContext.ansEntryContextCid)
-                .flatMap {
-                  case Some(ansContext) =>
-                    store
-                      .lookupAnsEntryByName(ansContext.payload.name, context.clock.now)
-                      .map(_.isDefined)
-                  case None =>
-                    // The ans context no longer exists, it doesn't make sense to retry collecting the payment.
-                    Future.successful(true)
-                }
-            } yield isAnsContextDefined || isRoundFromTransferContextClosed
+            store.multiDomainAcsStore
+              .lookupContractById(OpenMiningRound.COMPANION)(
+                collectPaymentAction.ansEntryContext_CollectInitialEntryPaymentValue.transferContext.openMiningRound
+              )
+              .map(_.isEmpty)
+              .orM(
+                store
+                  .lookupAnsEntryContext(arcAnsEntryContext.ansEntryContextCid)
+                  .flatMap {
+                    case Some(ansContext) =>
+                      store
+                        .lookupAnsEntryByName(ansContext.payload.name, context.clock.now)
+                        .map(_.isDefined)
+                    case None =>
+                      // The ans context no longer exists, it doesn't make sense to retry collecting the payment.
+                      Future.successful(true)
+                  }
+              )
           case rejectPaymentAction: ANSRARC_RejectEntryInitialPayment =>
             store
               .lookupSubscriptionInitialPayment(

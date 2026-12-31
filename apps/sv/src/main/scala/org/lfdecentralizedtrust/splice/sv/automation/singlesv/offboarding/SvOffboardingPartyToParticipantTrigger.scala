@@ -17,6 +17,7 @@ import org.lfdecentralizedtrust.splice.environment.ParticipantAdminConnection
 import org.lfdecentralizedtrust.splice.environment.TopologyAdminConnection.TopologySnapshot
 import org.lfdecentralizedtrust.splice.sv.automation.singlesv.SyncConnectionStalenessCheck
 import org.lfdecentralizedtrust.splice.sv.store.SvDsoStore
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.CollectionHasAsScala
@@ -96,20 +97,20 @@ class SvOffboardingPartyToParticipantProposalTrigger(
   // proposing is safe and it checks when running the task so no need to duplicate the same check here
   override protected def isStaleTask(task: ParticipantId)(implicit
       tc: TraceContext
-  ): Future[Boolean] = {
-    for {
-      dsoRules <- dsoStore.getDsoRules()
-      currentHostingParticipants <- participantAdminConnection
-        .getPartyToParticipant(
-          dsoRules.domain,
-          dsoParty,
-          topologySnapshot = TopologySnapshot.Sequenced,
+  ): Future[Boolean] =
+    isNotConnectedToSync().orM(
+      dsoStore
+        .getDsoRules()
+        .flatMap(dsoRules =>
+          participantAdminConnection
+            .getPartyToParticipant(
+              dsoRules.domain,
+              dsoParty,
+              topologySnapshot = TopologySnapshot.Sequenced,
+            )
+            .map(!_.mapping.participantIds.contains(task))
         )
-      notConnected <- isNotConnectedToSync()
-    } yield {
-      !currentHostingParticipants.mapping.participantIds.contains(task) || notConnected
-    }
-  }
+    )
 }
 
 object SvOffboardingPartyToParticipantProposalTrigger {

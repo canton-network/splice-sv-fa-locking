@@ -2,7 +2,6 @@
 
 package org.lfdecentralizedtrust.splice.sv.automation.delegatebased
 
-import cats.Monad
 import cats.syntax.foldable.*
 import com.digitalasset.canton.data.CantonTimestamp
 import com.digitalasset.canton.logging.pretty.{Pretty, PrettyPrinting}
@@ -29,6 +28,7 @@ import org.lfdecentralizedtrust.splice.util.{
   FeaturedAppRightUtil,
   SwitchOverTimes,
 }
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
@@ -181,11 +181,5 @@ object SyncFeaturedAppRightsProviderIsObserverTrigger {
 
   final case class Task(rights: Seq[Right]) extends PrettyPrinting {
     override def pretty: Pretty[this.type] = prettyOfClass(param("rights", _.rights))
-  }
-
-  // Syntax for lazy boolean-or computations
-  final implicit class OrMSyntax[F[_]](private val fBool: F[Boolean]) extends AnyVal {
-    final def orM(other: => F[Boolean])(implicit F: Monad[F]): F[Boolean] =
-      F.flatMap(fBool)(b => if (b) F.pure(b) else other)
   }
 }

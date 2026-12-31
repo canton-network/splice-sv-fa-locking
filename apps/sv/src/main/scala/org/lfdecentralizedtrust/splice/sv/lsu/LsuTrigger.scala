@@ -28,6 +28,7 @@ import org.lfdecentralizedtrust.splice.sv.LocalSynchronizerNode
 import org.lfdecentralizedtrust.splice.sv.lsu.LsuTrigger.LsuTransferTask
 import org.lfdecentralizedtrust.splice.sv.onboarding.SynchronizerNodeReconciler
 import org.lfdecentralizedtrust.splice.sv.onboarding.SynchronizerNodeReconciler.SynchronizerNodeState.OnboardedImmediately
+import org.lfdecentralizedtrust.splice.util.MonadUtilExtension.*
 
 import java.nio.file.Path
 import scala.concurrent.{ExecutionContext, Future}
@@ -73,27 +74,27 @@ class LsuTrigger(
       physicalSynchronizerId <- currentSynchronizerNode.sequencerAdminConnection
         .getPhysicalSynchronizerId()
       announcements <- announcements(now, physicalSynchronizerId)
-      sequencerNotInitialized <- isNodeNotInitialized(
-        successorSynchronizerNode.sequencerAdminConnection,
-        "sequencer",
-      )
-      mediatorNotInitialized <- isNodeNotInitialized(
-        successorSynchronizerNode.mediatorAdminConnection,
-        "mediator",
-      )
-      participantNeedsManualLsu <- participantNeedsManualLsu(
-        now,
-        physicalSynchronizerId,
-        announcements.map(_.mapping),
-      )
-    } yield {
-      announcements
-        .filter { _ =>
-          sequencerNotInitialized || mediatorNotInitialized || participantNeedsManualLsu
-        }
-        .map(result => LsuTransferTask(result.mapping))
-    }
-
+      needsLsu <-
+        if (announcements.isEmpty) Future.successful(false)
+        else
+          isNodeNotInitialized(
+            successorSynchronizerNode.sequencerAdminConnection,
+            "sequencer",
+          )
+            .orM(
+              isNodeNotInitialized(
+                successorSynchronizerNode.mediatorAdminConnection,
+                "mediator",
+              )
+            )
+            .orM(
+              participantNeedsManualLsu(
+                now,
+                physicalSynchronizerId,
+                announcements.map(_.mapping),
+              )
+            )
+    } yield if (needsLsu) announcements.map(a => LsuTransferTask(a.mapping)) else Seq.empty
   }
 
   private def isNodeNotInitialized[T <: StatusAdminConnection](
