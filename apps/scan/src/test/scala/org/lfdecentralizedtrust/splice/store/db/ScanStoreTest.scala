@@ -1090,7 +1090,9 @@ abstract class ScanStoreTest
         }
       }
 
-      "fail if splice-amulet 0.1.27 is not vetted" in {
+      "fail if the required splice-amulet version is not vetted" in {
+        val requiredVersion =
+          PackageVersionSupport.svRewardCouponTopUpsDar.metadata.version
         getTopUpFactory(
           Seq(issuingMiningRound(dsoParty, 1, opensAt = opened)),
           Seq(svRewardCoupon(1, sv, owner, 10)),
@@ -1098,7 +1100,7 @@ abstract class ScanStoreTest
         ).map { result =>
           inside(result) { case Failure(e: StatusRuntimeException) =>
             e.getStatus.getCode shouldBe Status.Code.FAILED_PRECONDITION
-            e.getStatus.getDescription should include("splice-amulet 0.1.27")
+            e.getStatus.getDescription should include(s"splice-amulet $requiredVersion")
           }
         }
       }

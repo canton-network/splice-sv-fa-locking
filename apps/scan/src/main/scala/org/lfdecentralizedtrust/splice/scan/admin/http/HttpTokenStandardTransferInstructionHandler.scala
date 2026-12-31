@@ -20,7 +20,7 @@ import org.lfdecentralizedtrust.splice.codegen.java.splice.api.token.{
 import org.lfdecentralizedtrust.splice.codegen.java.splice.externalpartyconfigstate.ExternalPartyConfigState
 import org.lfdecentralizedtrust.splice.scan.store.ScanStore
 import org.lfdecentralizedtrust.splice.scan.util
-import org.lfdecentralizedtrust.splice.environment.{DarResources, PackageVersionSupport}
+import org.lfdecentralizedtrust.splice.environment.PackageVersionSupport
 import org.lfdecentralizedtrust.splice.store.{
   ChoiceContextContractFetcher,
   Limit,
@@ -464,8 +464,8 @@ class HttpTokenStandardTransferInstructionHandler(
             io.grpc.Status.FAILED_PRECONDITION
               .withDescription(
                 s"Funding a governance lock with SV reward coupons needs " +
-                  s"${DarResources.amulet_0_1_27.metadata.name} " +
-                  s"${DarResources.amulet_0_1_27.metadata.version} " +
+                  s"${PackageVersionSupport.svRewardCouponTopUpsDar.metadata.name} " +
+                  s"${PackageVersionSupport.svRewardCouponTopUpsDar.metadata.version} " +
                   s"or later, vetted by the DSO party and the sender " +
                   s"${sender.toProtoPrimitive}."
               )

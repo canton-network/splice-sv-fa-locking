@@ -129,7 +129,7 @@ trait PackageVersionSupport extends NamedLogging {
       PackageIdResolver.Package.SpliceAmulet,
       now,
       DarResources.amulet,
-      DarResources.amulet_0_1_27,
+      PackageVersionSupport.svRewardCouponTopUpsDar,
       ignoreRedundantCheck = false,
     )
 
@@ -290,6 +290,9 @@ class TopologyAwarePackageVersionSupport private[environment] (
 }
 
 object PackageVersionSupport {
+
+  /** The oldest DAR that supports SV reward coupon top-ups. */
+  lazy val svRewardCouponTopUpsDar: DarResource = DarResources.amulet_0_1_27
 
   case class FeatureSupport(
       supported: Boolean,
