@@ -475,15 +475,14 @@ class HttpTokenStandardTransferInstructionHandler(
       issuingRounds <- store.multiDomainAcsStore.listContracts(
         splice.round.IssuingMiningRound.COMPANION
       )
-      mintableRounds = issuingRounds
-        .map(_.contract)
-        .filter(round =>
+      mintableRounds = issuingRounds.flatMap { issuingRound =>
+        val round = issuingRound.contract
+        Option.when(
           round.payload.opensAt.isBefore(now.toInstant) &&
             // The ledger rejects a top-up whose coupons mint nothing
             round.payload.issuancePerSvRewardCoupon.signum > 0
-        )
-        .map(round => round.payload.round.number.longValue -> round)
-        .toMap
+        )(round.payload.round.number.longValue -> round)
+      }.toMap
       coupons <- store.listSvRewardCouponsByBeneficiary(
         sender,
         mintableRounds.keys.toSeq.sorted,
